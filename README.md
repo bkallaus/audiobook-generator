@@ -1,73 +1,59 @@
 # Audiobook Generator
 
-A local, privacy-focused web application to generate audiobooks from EPUB or Text files using the [Kokoro TTS](https://huggingface.co/hexgrad/Kokoro-82M) model.
+A local, privacy-focused web application to generate audiobooks from EPUB or Text files using [Qwen3-TTS](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice), running natively on the Apple Silicon GPU via [mlx-audio](https://github.com/Blaizzy/mlx-audio).
 
 ## Features
 
-*   **Local Processing**: All audio generation happens locally on your machine using Docker. No data is sent to the cloud.
-*   **High Performance**: Processes multiple text chunks in parallel for significantly faster audiobook generation.
+*   **Local Processing**: All audio generation happens on your machine. No data is sent to the cloud.
+*   **GPU Accelerated**: The TTS model runs on the Apple Silicon GPU (Metal) through MLX. Concurrent chunks are batched on the GPU (~6x faster than real time on an M5 Pro).
 *   **Format Support**:
     *   **Input**: EPUB (`.epub`) and Text (`.txt`) files, or direct text input.
-    *   **Output**: M4B Audiobooks (`.m4b`) with chapters, or standard MP3 (`.mp3`) files.
-*   **Voice Selection**: Choose from various high-quality Kokoro voices (e.g., `af_heart`, `af_sky`, `am_adam`).
-*   **Speed Control**: Adjust the playback speed (0.5x to 2.0x).
+    *   **Output**: M4B Audiobooks (`.m4b`), or standard MP3 (`.mp3`) files.
+*   **Voice Selection**: Qwen3-TTS preset speakers (`aiden`, `ryan`, `serena`, `vivian`, `ono_anna`, `sohee`, `uncle_fu`).
+*   **Speed Control**: Adjust the playback speed (0.5x to 2.0x), applied pitch-preserving with ffmpeg.
 *   **Real-time Progress**: View detailed progress as parallel workers generate audio chunks.
 *   **Stop Generation**: Ability to cancel the process at any time.
 
 ## Prerequisites
 
-*   [Docker](https://www.docker.com/) and Docker Compose installed on your machine.
+*   macOS on Apple Silicon (M1 or later). 16 GB+ RAM recommended.
+*   [Homebrew](https://brew.sh/), then: `brew install uv ffmpeg node`
 
-## Quick Start (Docker)
+## Quick Start
 
-This is the recommended way to run the application.
-
-1.  **Clone the repository** (if you haven't already).
-
-2.  **Start the services**:
-    Run the following command from the root of the project (where `docker-compose.yml` is located):
+1.  **Start the TTS server** (first run creates a Python 3.12 env and downloads the ~2.9 GB model):
 
     ```bash
-    docker-compose up --build
+    ./tts-server/start.sh
     ```
 
-    This will start two containers:
-    *   `kokoro-tts`: The text-to-speech backend service.
-    *   `audiobook-web-ui`: The Next.js web interface.
+    This serves an OpenAI-compatible API at `http://127.0.0.1:8000/v1`.
 
-    *Note: The first run might take a few minutes to download the Docker images and the Kokoro model weights.*
+2.  **Start the web UI** in a second terminal:
 
-3.  **Access the App**:
-    Open your browser and navigate to:
-    [http://localhost:3000](http://localhost:3000)
-
-4.  **Generate an Audiobook**:
-    *   Upload an EPUB or TXT file, or switch to the "Text Input" tab to paste text.
-    *   Select a voice and speed.
-    *   Choose your output format (M4B or MP3).
-    *   Click "Generate Audiobook".
-    *   Once complete, a download button will appear.
-
-## Development (Running Locally)
-
-If you want to develop the web UI without Docker (connecting to the Dockerized Kokoro backend):
-
-1.  **Start the Kokoro Backend**:
-    ```bash
-    docker-compose up kokoro-tts
-    ```
-
-2.  **Install Dependencies**:
-    Navigate to the `web-ui` directory:
     ```bash
     cd web-ui
     npm install
-    ```
-
-3.  **Run the Development Server**:
-    ```bash
     npm run dev
     ```
 
-4.  The app will be available at `http://localhost:3000`.
-    *Note: You will need `ffmpeg` installed on your host machine for the audio merging to work in this mode.*
+3.  Open [http://localhost:3000](http://localhost:3000), upload an EPUB/TXT or paste text, pick a voice and speed, and click "Generate Audiobook".
+
+## Configuration
+
+| Variable | Where | Default |
+|---|---|---|
+| `TTS_MODEL` | `start.sh` and web UI | `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` |
+| `TTS_HOST` / `TTS_PORT` | `start.sh` | `127.0.0.1` / `8000` |
+| `TTS_BASE_URL` | web UI | `http://localhost:8000/v1` |
+
+Lighter/faster alternative: `mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit` (same voices). Set `TTS_MODEL` for both processes.
+
+## Running the web UI in Docker (optional)
+
+Docker on macOS cannot use the GPU, so only the web UI is containerised. Any Docker runtime works (e.g. [Colima](https://github.com/abiosoft/colima) or OrbStack).
+
+```bash
+TTS_HOST=0.0.0.0 ./tts-server/start.sh   # must listen beyond localhost for the container
+docker compose up --build
+```

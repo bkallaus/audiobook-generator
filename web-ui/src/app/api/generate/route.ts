@@ -1,11 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { EpubParser } from '@/lib/epub';
-import { KokoroClient } from '@/lib/kokoro';
+import { TtsClient } from '@/lib/tts';
+import { DEFAULT_VOICE, isValidVoice } from '@/lib/voices';
 import { AudioProcessor } from '@/lib/audio';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import pLimit from 'p-limit';
+
+// Max characters per TTS request. Qwen3-TTS is autoregressive, so shorter
+// chunks keep each request well under the server's audio-token ceiling and
+// limit quality drift over long passages (~1200 chars ≈ 75s of speech).
+const MAX_CHUNK_CHARS = 1200;
 
 // --- Helper Functions ---
 
@@ -25,7 +31,7 @@ async function parseInput(file: File | null, textInput: string | null): Promise<
     if (file) {
         // 1. Save uploaded file temporarily
         const buffer = Buffer.from(await file.arrayBuffer());
-        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kokoro-upload-'));
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audiobook-upload-'));
         const tempFilePath = path.join(tempDir, file.name);
         fs.writeFileSync(tempFilePath, buffer);
 
@@ -56,9 +62,8 @@ async function parseInput(file: File | null, textInput: string | null): Promise<
  */
 async function generateAndSaveChunk(
     text: string,
-    kokoro: KokoroClient,
+    tts: TtsClient,
     voice: string,
-    speed: number,
     signal: AbortSignal,
     bookDir: string,
     chapterTitle: string,
@@ -68,7 +73,7 @@ async function generateAndSaveChunk(
     if (signal.aborted) throw new Error('Generation aborted');
 
     // Generate audio
-    const audio = await kokoro.generateAudio(text, voice, speed, signal);
+    const audio = await tts.generateAudio(text, voice, signal);
 
     // Construct filename
     const chapterTitleSafe = chapterTitle.replace(/[^a-z0-9]/gi, '_').toLowerCase().substring(0, 50);
@@ -86,9 +91,8 @@ async function generateAndSaveChunk(
 async function processChapters(
     chapters: { title: string; text: string }[],
     bookDir: string,
-    kokoro: KokoroClient,
+    tts: TtsClient,
     voice: string,
-    speed: number,
     signal: AbortSignal,
     sendEvent: (data: any) => void
 ): Promise<string[]> {
@@ -120,7 +124,7 @@ async function processChapters(
             const trimmedP = p.trim();
             if (!trimmedP) continue;
 
-            if (currentChunkLen + 1 + trimmedP.length > 2000) {
+            if (currentChunkLen + 1 + trimmedP.length > MAX_CHUNK_CHARS) {
                 if (currentChunkParts.length > 0) {
                     allChunks.push({
                         text: currentChunkParts.join(' '),
@@ -162,9 +166,8 @@ async function processChapters(
 
             const filePath = await generateAndSaveChunk(
                 task.text,
-                kokoro,
+                tts,
                 voice,
-                speed,
                 signal,
                 bookDir,
                 task.chapterTitle,
@@ -205,9 +208,13 @@ export async function POST(req: NextRequest) {
     const formData = await req.formData();
     const file = formData.get('file') as File | null;
     const textInput = formData.get('text') as string | null;
-    const voice = formData.get('voice') as string || 'af_heart';
+    const voice = formData.get('voice') as string || DEFAULT_VOICE;
     const speed = parseFloat(formData.get('speed') as string || '1.0');
     const outputFormat = (formData.get('format') as 'm4b' | 'mp3') || 'm4b';
+
+    if (!isValidVoice(voice)) {
+        return NextResponse.json({ error: `Unknown voice: ${voice}` }, { status: 400 });
+    }
 
     if (!file && !textInput) {
         return NextResponse.json({ error: 'No file or text provided' }, { status: 400 });
@@ -231,13 +238,12 @@ export async function POST(req: NextRequest) {
                 ensureDir(bookDir);
 
                 // 3. Generate Audio (Parallel Chunks)
-                const kokoro = new KokoroClient();
+                const tts = new TtsClient();
                 const audioFilePaths = await processChapters(
                     chapters,
                     bookDir,
-                    kokoro,
+                    tts,
                     voice,
-                    speed,
                     req.signal,
                     sendEvent
                 );
@@ -249,7 +255,8 @@ export async function POST(req: NextRequest) {
                     outputDir,
                     filename,
                     outputFormat,
-                    { title: filename }
+                    { title: filename },
+                    speed
                 );
 
                 // 5. Return Result

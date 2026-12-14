@@ -4,10 +4,11 @@ import React, { useState, useCallback, useEffect } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { Upload, Play, Loader2, FileAudio, FileText, CheckCircle, Clock, Minus, Plus } from 'lucide-react';
 import { VoicePicker } from '@/components/VoicePicker';
+import { DEFAULT_VOICE } from '@/lib/voices';
 
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
-  const [voice, setVoice] = useState('af_heart');
+  const [voice, setVoice] = useState(DEFAULT_VOICE);
   const [speed, setSpeed] = useState(1.0);
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -185,10 +186,10 @@ export default function Home() {
       <div className="max-w-5xl mx-auto">
         <header className="mb-10 text-center">
           <h1 className="text-4xl font-extrabold text-gray-900 tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-indigo-600">
-            Kokoro Audiobook Generator
+            Audiobook Generator
           </h1>
           <p className="text-gray-500 mt-3 text-lg">
-            High-performance local TTS. Convert EPUBs or Text to Audiobooks with parallel processing.
+            Local, GPU-accelerated Qwen3-TTS. Convert EPUBs or Text to Audiobooks with parallel processing.
           </p>
         </header>
 

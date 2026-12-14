@@ -1,23 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { KokoroClient } from '@/lib/kokoro';
-
-const ALLOWED_VOICES = [
-    'af_heart', 'af_sky', 'af_bella', 'af_nicole', 'af_sarah', 'am_adam', 'am_michael'
-];
+import { TtsClient } from '@/lib/tts';
+import { isValidVoice } from '@/lib/voices';
 
 export async function GET(req: NextRequest) {
     const searchParams = req.nextUrl.searchParams;
     const voice = searchParams.get('voice');
 
-    if (!voice || !ALLOWED_VOICES.includes(voice)) {
+    if (!isValidVoice(voice)) {
         return NextResponse.json({ error: 'Invalid or missing voice parameter' }, { status: 400 });
     }
 
     try {
-        const kokoro = new KokoroClient();
+        const tts = new TtsClient();
         // Short sample text
         const text = "Hello, this is a sample of my voice.";
-        const audioBuffer = await kokoro.generateAudio(text, voice, 1.0);
+        const audioBuffer = await tts.generateAudio(text, voice);
 
         return new NextResponse(new Blob([new Uint8Array(audioBuffer)]), {
             headers: {
