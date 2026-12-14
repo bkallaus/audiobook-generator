@@ -7,6 +7,9 @@ node_modules
 # Docker volumes
 kokoro-cache
 
+# Python env for the native TTS server
+tts-server/.venv
+
 # Environment variables
 .env
 .env.local

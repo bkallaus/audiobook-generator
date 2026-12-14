@@ -9,11 +9,13 @@ export class AudioProcessor {
         outputDir: string,
         filename: string,
         format: 'm4b' | 'mp3',
-        metadata: { title?: string; author?: string }
+        metadata: { title?: string; author?: string },
+        speed: number = 1.0
     ): Promise<string> {
         const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audio-merge-'));
-        // inputFiles are now passed directly
-
+        // The TTS model has no native speed control, so tempo is applied here.
+        // atempo changes speed without shifting pitch; it accepts 0.5–100.
+        const changeSpeed = Math.abs(speed - 1.0) > 0.001;
 
         const outputPath = path.join(outputDir, `${filename}.${format}`);
         const fileListPath = path.join(tempDir, 'files.txt');
@@ -33,12 +35,20 @@ export class AudioProcessor {
                     .audioCodec('aac')
                     .audioBitrate('128k')
                     .outputOptions('-movflags', '+faststart');
+            } else if (changeSpeed) {
+                // Tempo change requires re-encoding
+                command = command
+                    .audioCodec('libmp3lame')
+                    .audioBitrate('128k');
             } else {
-                // MP3
-                // Since inputs are already MP3 (from Kokoro), we can copy the stream
-                // This avoids re-encoding artifacts and is much faster
+                // Inputs are already MP3 from the TTS server, so copy the stream.
+                // This avoids re-encoding artifacts and is much faster.
                 command = command
                     .audioCodec('copy');
+            }
+
+            if (changeSpeed) {
+                command = command.audioFilters(`atempo=${Math.min(Math.max(speed, 0.5), 2.0)}`);
             }
 
             if (metadata.title) command = command.outputOptions('-metadata', `title=${metadata.title}`);

@@ -1,22 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Play, Square, Loader2, Check } from 'lucide-react';
-
-interface Voice {
-  id: string;
-  name: string;
-  gender: 'Male' | 'Female';
-  accent: 'American';
-}
-
-const VOICES: Voice[] = [
-  { id: 'af_heart', name: 'Heart', gender: 'Female', accent: 'American' },
-  { id: 'af_sky', name: 'Sky', gender: 'Female', accent: 'American' },
-  { id: 'af_bella', name: 'Bella', gender: 'Female', accent: 'American' },
-  { id: 'af_nicole', name: 'Nicole', gender: 'Female', accent: 'American' },
-  { id: 'af_sarah', name: 'Sarah', gender: 'Female', accent: 'American' },
-  { id: 'am_adam', name: 'Adam', gender: 'Male', accent: 'American' },
-  { id: 'am_michael', name: 'Michael', gender: 'Male', accent: 'American' },
-];
+import { VOICES } from '@/lib/voices';
 
 interface VoicePickerProps {
   selectedVoice: string;
