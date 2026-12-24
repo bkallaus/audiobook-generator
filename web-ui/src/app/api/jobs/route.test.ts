@@ -4,6 +4,7 @@ import { AddressInfo } from 'net';
 import os from 'os';
 import path from 'path';
 import { NextRequest } from 'next/server';
+import { makeEpub } from '@/test/makeEpub';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 type Routes = {
@@ -90,6 +91,43 @@ describe('POST /api/jobs validation', () => {
         data.append('file', new File(['not an epub'], 'broken.epub'));
         const res = await routes.list.POST(new NextRequest('http://localhost/api/jobs', { method: 'POST', body: data }));
         expect(res.status).toBe(400);
+    });
+});
+
+describe('POST /api/jobs chapter selection', () => {
+    const epubForm = (chapters?: string) => {
+        const filePath = makeEpub({
+            sections: [
+                { file: 'one.xhtml', body: '<p>First chapter text.</p>' },
+                { file: 'two.xhtml', body: '<p>Second chapter text.</p>' },
+            ],
+            toc: [
+                { title: 'Alpha', href: 'one.xhtml' },
+                { title: 'Beta', href: 'two.xhtml' },
+            ],
+        });
+        const data = new FormData();
+        data.append('file', new File([fs.readFileSync(filePath)], 'book.epub'));
+        if (chapters !== undefined) data.append('chapters', chapters);
+        return new NextRequest('http://localhost/api/jobs', { method: 'POST', body: data });
+    };
+
+    it.each(['[]', '[5]', '[0,0]', 'abc'])('rejects chapters %s', async chapters => {
+        const res = await routes.list.POST(epubForm(chapters));
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe('Invalid chapter selection');
+    });
+
+    it('starts a job with only the chosen chapters', async () => {
+        const res = await routes.list.POST(epubForm('[1]'));
+        expect(res.status).toBe(201);
+        expect((await res.json()).totalCharacters).toBe('Second chapter text.'.length);
+    });
+
+    it('starts a job with every chapter when none are chosen', async () => {
+        const res = await routes.list.POST(epubForm());
+        expect(res.status).toBe(201);
+        expect((await res.json()).totalCharacters).toBe('First chapter text.'.length + 'Second chapter text.'.length);
     });
 });
 
