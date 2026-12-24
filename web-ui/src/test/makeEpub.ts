@@ -7,6 +7,7 @@ export interface EpubFixture {
     title?: string;
     author?: string;
     cover?: { data: Buffer; mediaType: string };
+    coverRef?: string;
     sections: { file: string; body: string }[];
     toc?: { title: string; href: string }[];
 }
@@ -24,8 +25,8 @@ function coverExtension(mediaType: string): string {
 }
 
 export function makeEpub(fixture: EpubFixture): string {
-    const title = fixture.title ?? 'Untitled';
-    const author = fixture.author ?? 'Unknown';
+    const title = fixture.title;
+    const author = fixture.author;
     const toc = fixture.toc ?? [];
     const coverFile = fixture.cover ? `cover.${coverExtension(fixture.cover.mediaType)}` : null;
 
@@ -40,14 +41,16 @@ export function makeEpub(fixture: EpubFixture): string {
             : []),
     ].join('\n    ');
     const spine = fixture.sections.map((_, i) => `<itemref idref="section-${i}"/>`).join('\n    ');
-    const coverMeta = fixture.cover ? '\n    <meta name="cover" content="cover-image"/>' : '';
+    const coverMeta = fixture.cover
+        ? `\n    <meta name="cover" content="${escapeXml(fixture.coverRef ?? 'cover-image')}"/>`
+        : '';
+    const titleXml = title === undefined ? '' : `<dc:title>${escapeXml(title)}</dc:title>\n    `;
+    const authorXml = author === undefined ? '' : `<dc:creator opf:role="aut">${escapeXml(author)}</dc:creator>\n    `;
 
     const opf = `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="BookId">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
-    <dc:title>${escapeXml(title)}</dc:title>
-    <dc:creator opf:role="aut">${escapeXml(author)}</dc:creator>
-    <dc:language>en</dc:language>
+    ${titleXml}${authorXml}<dc:language>en</dc:language>
     <dc:identifier id="BookId">urn:uuid:00000000-0000-0000-0000-000000000000</dc:identifier>${coverMeta}
   </metadata>
   <manifest>
@@ -72,7 +75,7 @@ export function makeEpub(fixture: EpubFixture): string {
   <head>
     <meta name="dtb:uid" content="urn:uuid:00000000-0000-0000-0000-000000000000"/>
   </head>
-  <docTitle><text>${escapeXml(title)}</text></docTitle>
+  <docTitle><text>${escapeXml(title ?? '')}</text></docTitle>
   <navMap>
 ${navPoints}
   </navMap>

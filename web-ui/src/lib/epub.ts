@@ -6,6 +6,24 @@ export interface Chapter {
     text: string;
 }
 
+export interface BookCover {
+    data: Buffer;
+    extension: 'jpg' | 'png';
+}
+
+export interface ParsedBook {
+    title?: string;
+    author?: string;
+    cover?: BookCover;
+    chapters: Chapter[];
+}
+
+const COVER_TYPES: Record<string, BookCover['extension']> = {
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/png': 'png',
+};
+
 const FRONT_MATTER_TITLE = 'Front matter';
 
 const HTML_OPTIONS = {
@@ -42,8 +60,41 @@ function headingTitle(html: string): string | undefined {
     return htmlToParagraphs(match[1]).replace(/\s*\n\s*/g, ' ') || undefined;
 }
 
+function cleanText(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const text = value.trim();
+    return text && text !== '[object Object]' ? text : undefined;
+}
+
+function findCoverId(epub: EPub): string | undefined {
+    const declared = cleanText(epub.metadata.cover);
+    if (declared) return declared;
+    return Object.entries(epub.manifest).find(([id, item]) => {
+        const type = String(item['media-type'] ?? '').toLowerCase();
+        const href = String(item.href ?? '').toLowerCase();
+        return type.startsWith('image/') && (id.toLowerCase().includes('cover') || href.includes('cover'));
+    })?.[0];
+}
+
+async function readCover(epub: EPub): Promise<BookCover | undefined> {
+    try {
+        const id = findCoverId(epub);
+        if (!id) return undefined;
+        const { data, mimeType } = await new Promise<{ data: Buffer; mimeType: string }>((resolve, reject) => {
+            epub.getImage(id, (err, data, mimeType) => {
+                if (err || !data) reject(err ?? new Error('No cover data'));
+                else resolve({ data, mimeType: mimeType ?? '' });
+            });
+        });
+        const extension = COVER_TYPES[mimeType.toLowerCase().trim()];
+        return extension && data.length > 0 ? { data, extension } : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 export class EpubParser {
-    static async parse(filePath: string): Promise<Chapter[]> {
+    static async parse(filePath: string): Promise<ParsedBook> {
         return new Promise((resolve, reject) => {
             const epub = new EPub(filePath);
 
@@ -83,7 +134,12 @@ export class EpubParser {
                             chapters.push({ title: FRONT_MATTER_TITLE, text });
                         }
                     }
-                    resolve(chapters);
+                    resolve({
+                        title: cleanText(epub.metadata.title),
+                        author: cleanText(epub.metadata.creator),
+                        cover: await readCover(epub),
+                        chapters,
+                    });
                 } catch (error) {
                     reject(error);
                 }

@@ -46,7 +46,7 @@ export class AudioProcessor {
         outputDir: string,
         filename: string,
         format: 'm4b' | 'mp3',
-        metadata: { title?: string; author?: string },
+        metadata: { title?: string; author?: string; coverPath?: string },
         speed: number = 1.0
     ): Promise<string> {
         const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audio-merge-'));
@@ -77,13 +77,22 @@ export class AudioProcessor {
             throw err;
         }
 
-        return new Promise((resolve, reject) => {
+        const encode = (coverPath?: string) => new Promise<void>((resolve, reject) => {
             let command = ffmpeg()
                 .input(fileListPath)
                 .inputOptions(['-f', 'concat', '-safe', '0'])
-                .input(metadataPath)
-                .outputOptions(['-map', '0:a', '-map_metadata', '1', '-map_chapters', '1'])
+                .input(metadataPath);
+
+            if (coverPath) command = command.input(coverPath);
+
+            command = command
+                .outputOptions(['-map', '0:a', ...(coverPath ? ['-map', '2:v'] : []), '-map_metadata', '1', '-map_chapters', '1'])
                 .output(outputPath);
+
+            if (coverPath) {
+                command = command.outputOptions(['-c:v', 'copy', '-disposition:v:0', 'attached_pic']);
+                if (format === 'mp3') command = command.outputOptions(['-id3v2_version', '3']);
+            }
 
             if (format === 'm4b') {
                 command = command
@@ -106,21 +115,30 @@ export class AudioProcessor {
                 command = command.audioFilters(`atempo=${clampedSpeed}`);
             }
 
-            if (metadata.title) command = command.outputOptions('-metadata', `title=${metadata.title}`);
-            if (metadata.author) command = command.outputOptions('-metadata', `artist=${metadata.author}`); // 'artist' is often used for author in audio files
+            if (metadata.title) {
+                command = command.outputOptions('-metadata', `title=${metadata.title}`, '-metadata', `album=${metadata.title}`);
+            }
+            if (metadata.author) {
+                command = command.outputOptions('-metadata', `artist=${metadata.author}`, '-metadata', `album_artist=${metadata.author}`);
+            }
 
             command
-                .on('end', () => {
-                    // Cleanup temp files
-                    fs.rmSync(tempDir, { recursive: true, force: true });
-                    resolve(outputPath);
-                })
-                .on('error', (err) => {
-                    // Cleanup temp files
-                    fs.rmSync(tempDir, { recursive: true, force: true });
-                    reject(err);
-                })
+                .on('end', () => resolve())
+                .on('error', (err) => reject(err))
                 .run();
         });
+
+        try {
+            try {
+                await encode(metadata.coverPath);
+            } catch (error) {
+                if (!metadata.coverPath) throw error;
+                fs.rmSync(outputPath, { force: true });
+                await encode();
+            }
+            return outputPath;
+        } finally {
+            fs.rmSync(tempDir, { recursive: true, force: true });
+        }
     }
 }

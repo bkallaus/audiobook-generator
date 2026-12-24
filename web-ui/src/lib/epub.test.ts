@@ -18,7 +18,7 @@ describe('EpubParser.parse', () => {
             ],
         });
 
-        const chapters = await EpubParser.parse(filePath);
+        const { chapters } = await EpubParser.parse(filePath);
 
         expect(chapters.map((c) => c.title)).toEqual(['Alpha', 'Beta']);
         expect(chapters.map((c) => c.text)).toEqual(['First chapter text.', 'Second chapter text.']);
@@ -26,7 +26,7 @@ describe('EpubParser.parse', () => {
 });
 
 const parseSingle = async (body: string) => {
-    const [chapter] = await EpubParser.parse(
+    const { chapters: [chapter] } = await EpubParser.parse(
         makeEpub({
             sections: [{ file: 'one.xhtml', body }],
             toc: [{ title: 'One', href: 'one.xhtml' }],
@@ -78,7 +78,7 @@ describe('EpubParser.parse text extraction', () => {
 
 describe('EpubParser.parse titles', () => {
     it('uses the TOC title for an anchored link', async () => {
-        const [chapter] = await EpubParser.parse(
+        const { chapters: [chapter] } = await EpubParser.parse(
             makeEpub({
                 sections: [{ file: 'one.xhtml', body: '<p>Text.</p>' }],
                 toc: [{ title: 'Anchored', href: 'one.xhtml#start' }],
@@ -88,7 +88,7 @@ describe('EpubParser.parse titles', () => {
     });
 
     it('uses the first of two TOC links to a file', async () => {
-        const [chapter] = await EpubParser.parse(
+        const { chapters: [chapter] } = await EpubParser.parse(
             makeEpub({
                 sections: [{ file: 'one.xhtml', body: '<p>Text.</p>' }],
                 toc: [
@@ -101,7 +101,7 @@ describe('EpubParser.parse titles', () => {
     });
 
     it('falls back to the first h1 or h2 on one line', async () => {
-        const chapters = await EpubParser.parse(
+        const { chapters } = await EpubParser.parse(
             makeEpub({
                 sections: [
                     { file: 'one.xhtml', body: '<h2>Heading\n  Two</h2><p>Text.</p>' },
@@ -113,7 +113,7 @@ describe('EpubParser.parse titles', () => {
     });
 
     it('appends an untitled section to the previous chapter', async () => {
-        const chapters = await EpubParser.parse(
+        const { chapters } = await EpubParser.parse(
             makeEpub({
                 sections: [
                     { file: 'one.xhtml', body: '<p>First.</p>' },
@@ -126,7 +126,7 @@ describe('EpubParser.parse titles', () => {
     });
 
     it('starts Front matter when the first section is untitled', async () => {
-        const chapters = await EpubParser.parse(
+        const { chapters } = await EpubParser.parse(
             makeEpub({
                 sections: [
                     { file: 'zero.xhtml', body: '<p>Preface text.</p>' },
@@ -139,5 +139,68 @@ describe('EpubParser.parse titles', () => {
             { title: 'Front matter', text: 'Preface text.' },
             { title: 'One', text: 'First.' },
         ]);
+    });
+});
+
+const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+    'base64'
+);
+const oneSection = [{ file: 'one.xhtml', body: '<p>Text.</p>' }];
+
+describe('EpubParser.parse metadata', () => {
+    it('returns the trimmed title, author and a PNG cover', async () => {
+        const book = await EpubParser.parse(
+            makeEpub({
+                title: '  The Book ',
+                author: ' A. Writer ',
+                cover: { data: PNG, mediaType: 'image/png' },
+                sections: oneSection,
+            })
+        );
+        expect(book.title).toBe('The Book');
+        expect(book.author).toBe('A. Writer');
+        expect(book.cover?.extension).toBe('png');
+        expect(book.cover?.data.equals(PNG)).toBe(true);
+    });
+
+    it('maps image/jpeg to the jpg extension', async () => {
+        const book = await EpubParser.parse(
+            makeEpub({ cover: { data: PNG, mediaType: 'image/jpeg' }, sections: oneSection })
+        );
+        expect(book.cover?.extension).toBe('jpg');
+    });
+
+    it('leaves out missing or blank title and author', async () => {
+        const missing = await EpubParser.parse(makeEpub({ sections: oneSection }));
+        expect(missing.title).toBeUndefined();
+        expect(missing.author).toBeUndefined();
+        expect(missing.cover).toBeUndefined();
+        const blank = await EpubParser.parse(makeEpub({ title: '  ', author: '', sections: oneSection }));
+        expect(blank.title).toBeUndefined();
+        expect(blank.author).toBeUndefined();
+    });
+
+    it('ignores an SVG cover', async () => {
+        const book = await EpubParser.parse(
+            makeEpub({
+                cover: { data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), mediaType: 'image/svg+xml' },
+                sections: oneSection,
+            })
+        );
+        expect(book.cover).toBeUndefined();
+        expect(book.chapters).toHaveLength(1);
+    });
+
+    it('ignores a cover reference that is not in the manifest', async () => {
+        const book = await EpubParser.parse(
+            makeEpub({
+                cover: { data: PNG, mediaType: 'image/png' },
+                coverRef: 'missing-id',
+                sections: oneSection,
+            })
+        );
+        expect(book.cover).toBeUndefined();
+        expect(book.chapters).toHaveLength(1);
     });
 });
