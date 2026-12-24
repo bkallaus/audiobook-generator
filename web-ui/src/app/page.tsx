@@ -1,48 +1,112 @@
 'use client';
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useDropzone } from 'react-dropzone';
-import { Upload, Play, Loader2, FileAudio, FileText, CheckCircle, Clock, Minus, Plus } from 'lucide-react';
+import { Upload, Play, Loader2, FileAudio, FileText, CheckCircle, Clock, Minus, Plus, RotateCw } from 'lucide-react';
 import { VoicePicker } from '@/components/VoicePicker';
 import { DEFAULT_VOICE } from '@/lib/voices';
 import { estimateRemaining } from '@/lib/eta';
+import type { JobView } from '@/lib/jobs';
+
+const notify = (title: string, body: string) => {
+  if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+    new Notification(title, { body });
+  }
+};
 
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
   const [voice, setVoice] = useState(DEFAULT_VOICE);
   const [speed, setSpeed] = useState(1.0);
-  const [loading, setLoading] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
+  const [job, setJob] = useState<JobView | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusLog, setStatusLog] = useState<{time: Date, msg: string}[]>([]);
-  const [abortController, setAbortController] = useState<AbortController | null>(null);
-  const [estimatedTimeRemaining, setEstimatedTimeRemaining] = useState<string | null>(null);
-  const [elapsedTime, setElapsedTime] = useState<number>(0);
+  const jobRef = useRef<JobView | null>(null);
 
   const [inputMode, setInputMode] = useState<'file' | 'text'>('file');
-
-  useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (loading) {
-      interval = setInterval(() => {
-        setElapsedTime((prev) => prev + 1);
-      }, 1000);
-    } else {
-      setElapsedTime(0);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [loading]);
   const [textInput, setTextInput] = useState('');
   const [format, setFormat] = useState<'m4b' | 'mp3'>('m4b');
+
+  const loading = submitting || job?.status === 'running';
+  const jobError = job?.status === 'failed'
+    ? job.error ?? 'Generation failed.'
+    : job?.status === 'interrupted'
+      ? 'Generation was interrupted.'
+      : null;
+  const shownError = error ?? jobError;
+  const progress = job && job.totalChunks > 0 ? Math.round((job.completedChunks / job.totalChunks) * 100) : 0;
+  const estimatedTimeRemaining = job && job.status === 'running'
+    ? estimateRemaining(
+        job.processedCharacters - job.resumedCharacters,
+        job.totalCharacters - job.resumedCharacters,
+        job.elapsedSeconds
+      )
+    : null;
+
+  const applyJob = useCallback((next: JobView | null, polled: boolean) => {
+    const prev = jobRef.current;
+    jobRef.current = next;
+    setJob(next);
+    if (!next) return;
+
+    const sameJob = prev?.id === next.id;
+    if (!sameJob) {
+      setStatusLog([{ time: new Date(), msg: next.message }]);
+    } else if (prev.message !== next.message) {
+      setStatusLog(log => [...log, { time: new Date(), msg: next.message }]);
+    }
+
+    if (polled && sameJob && prev.status === 'running') {
+      if (next.status === 'done') {
+        notify('Audiobook Generation Complete', 'Your audiobook is ready for download.');
+      } else if (next.status === 'failed') {
+        notify('Audiobook Generation Failed', next.error || 'An error occurred during generation.');
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/jobs')
+      .then(res => res.json())
+      .then(data => {
+        if (!cancelled && data.job && !jobRef.current) applyJob(data.job, false);
+      })
+      .catch(err => console.error('Could not load job', err));
+    return () => {
+      cancelled = true;
+    };
+  }, [applyJob]);
+
+  const jobId = job?.id;
+  useEffect(() => {
+    if (!loading || !jobId) return;
+    let cancelled = false;
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/jobs/${jobId}`);
+        if (cancelled || jobRef.current?.id !== jobId) return;
+        if (res.status === 404) {
+          applyJob(null, true);
+        } else if (res.ok) {
+          const next: JobView = await res.json();
+          if (!cancelled && jobRef.current?.id === jobId) applyJob(next, true);
+        }
+      } catch (err) {
+        console.error('Could not refresh job', err);
+      }
+    }, 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [loading, jobId, applyJob]);
 
   const onDrop = useCallback((acceptedFiles: File[]) => {
     if (acceptedFiles.length > 0) {
       setFile(acceptedFiles[0]);
       setError(null);
-      setDownloadUrl(null);
     }
   }, []);
 
@@ -63,16 +127,8 @@ export default function Home() {
       Notification.requestPermission();
     }
 
-    setLoading(true);
+    setSubmitting(true);
     setError(null);
-    setDownloadUrl(null);
-    setStatusLog([{time: new Date(), msg: 'Initializing generation...'}]);
-    setProgress(0);
-    const startedAt = Date.now();
-    setEstimatedTimeRemaining(null);
-
-    const controller = new AbortController();
-    setAbortController(controller);
 
     const formData = new FormData();
     if (inputMode === 'file' && file) {
@@ -85,91 +141,46 @@ export default function Home() {
     formData.append('format', format);
 
     try {
-      setStatusLog(prev => [...prev, { time: new Date(), msg: 'Uploading and processing...' }]);
-
-      const response = await fetch('/api/generate', {
-        method: 'POST',
-        body: formData,
-        signal: controller.signal,
-      });
-
-      if (!response.body) throw new Error('No response body');
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          try {
-            const data = JSON.parse(line);
-
-            if (data.type === 'progress') {
-              setStatusLog(prev => [...prev, { time: new Date(), msg: `Processing Chapter ${data.chapterIndex}/${data.totalChapters}: ${data.chapterTitle}` }]);
-              setProgress(data.progress);
-
-              if (data.processedCharacters && data.totalCharacters) {
-                setEstimatedTimeRemaining(
-                  estimateRemaining(data.processedCharacters, data.totalCharacters, (Date.now() - startedAt) / 1000)
-                );
-              }
-            } else if (data.type === 'status') {
-              setStatusLog(prev => [...prev, { time: new Date(), msg: data.message }]);
-            } else if (data.type === 'result') {
-              if (data.success) {
-                setDownloadUrl(data.downloadUrl);
-                setStatusLog(prev => [...prev, { time: new Date(), msg: 'Generation complete!' }]);
-                setProgress(100);
-                if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-                  new Notification('Audiobook Generation Complete', {
-                    body: 'Your audiobook is ready for download.',
-                  });
-                }
-              } else {
-                setError('Generation failed.');
-                setStatusLog(prev => [...prev, { time: new Date(), msg: 'Failed.' }]);
-                if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-                  new Notification('Audiobook Generation Failed', {
-                    body: 'An error occurred during generation.',
-                  });
-                }
-              }
-            } else if (data.type === 'error') {
-              setError(data.error);
-              setStatusLog(prev => [...prev, { time: new Date(), msg: 'Error occurred.' }]);
-              if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-                new Notification('Audiobook Generation Error', {
-                  body: data.error || 'An error occurred during generation.',
-                });
-              }
-            }
-          } catch (e) {
-            console.error('Error parsing JSON chunk', e);
-          }
-        }
-      }
-
+      const response = await fetch('/api/jobs', { method: 'POST', body: formData });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not start generation');
+      applyJob(data, false);
     } catch (err: unknown) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        console.log('Request canceled');
-        setStatusLog(prev => [...prev, { time: new Date(), msg: 'Generation stopped by user.' }]);
-      } else {
-        console.error(err);
-        setError(err instanceof Error ? err.message : 'An error occurred');
-        setStatusLog(prev => [...prev, { time: new Date(), msg: 'Error occurred.' }]);
-      }
+      console.error(err);
+      setError(err instanceof Error ? err.message : 'An error occurred');
     } finally {
-      setLoading(false);
-      setAbortController(null);
-      setEstimatedTimeRemaining(null);
+      setSubmitting(false);
+    }
+  };
+
+  const handleResume = async () => {
+    if (!job) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/jobs/${job.id}/resume`, { method: 'POST' });
+      const data = await response.json();
+      if (response.status === 404) applyJob(null, false);
+      if (!response.ok) throw new Error(data.error || 'Could not resume generation');
+      applyJob(data, false);
+    } catch (err: unknown) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : 'An error occurred');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleStop = async () => {
+    if (!job) return;
+    try {
+      const response = await fetch(`/api/jobs/${job.id}`, { method: 'DELETE' });
+      if (!response.ok && response.status !== 404) throw new Error('Could not stop generation');
+      applyJob(null, false);
+      setStatusLog(prev => [...prev, { time: new Date(), msg: 'Generation stopped by user.' }]);
+    } catch (err: unknown) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : 'An error occurred');
     }
   };
 
@@ -344,28 +355,32 @@ export default function Home() {
 
               {/* Action Button */}
               {!loading ? (
-                <button
-                  onClick={handleGenerate}
-                  disabled={(inputMode === 'file' && !file) || (inputMode === 'text' && !textInput.trim())}
-                  className={`w-full py-4 rounded-xl font-bold text-white shadow-lg flex items-center justify-center gap-2 transition-all transform hover:-translate-y-0.5
-                    ${(inputMode === 'file' && !file) || (inputMode === 'text' && !textInput.trim())
-                      ? 'bg-gray-300 cursor-not-allowed shadow-none'
-                      : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 hover:shadow-blue-200'}
-                  `}
-                >
-                  <Play className="w-5 h-5 fill-current" /> Start Generation
-                </button>
+                <div className="space-y-3">
+                  {(job?.status === 'failed' || job?.status === 'interrupted') && (
+                    <button
+                      onClick={handleResume}
+                      className="w-full py-4 rounded-xl font-bold text-white shadow-lg flex items-center justify-center gap-2 transition-all transform hover:-translate-y-0.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 hover:shadow-blue-200"
+                    >
+                      <RotateCw className="w-5 h-5" /> Resume
+                    </button>
+                  )}
+                  <button
+                    onClick={handleGenerate}
+                    disabled={(inputMode === 'file' && !file) || (inputMode === 'text' && !textInput.trim())}
+                    className={`w-full py-4 rounded-xl font-bold text-white shadow-lg flex items-center justify-center gap-2 transition-all transform hover:-translate-y-0.5
+                      ${(inputMode === 'file' && !file) || (inputMode === 'text' && !textInput.trim())
+                        ? 'bg-gray-300 cursor-not-allowed shadow-none'
+                        : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 hover:shadow-blue-200'}
+                    `}
+                  >
+                    <Play className="w-5 h-5 fill-current" /> Start Generation
+                  </button>
+                </div>
               ) : (
                 <button
-                  onClick={() => {
-                    if (abortController) {
-                      abortController.abort();
-                      setAbortController(null);
-                      setLoading(false);
-                      setStatusLog(prev => [...prev, { time: new Date(), msg: 'Generation stopped by user.' }]);
-                    }
-                  }}
-                  className="w-full py-4 rounded-xl font-bold text-white bg-red-500 hover:bg-red-600 shadow-lg flex items-center justify-center gap-2 transition-all hover:-translate-y-0.5"
+                  onClick={handleStop}
+                  disabled={!job}
+                  className="w-full py-4 rounded-xl font-bold text-white bg-red-500 hover:bg-red-600 shadow-lg flex items-center justify-center gap-2 transition-all hover:-translate-y-0.5 disabled:opacity-60"
                 >
                   <Loader2 className="w-5 h-5 animate-spin" /> Stop Generation
                 </button>
@@ -390,7 +405,7 @@ export default function Home() {
                     <div className="flex gap-4">
                       {loading && (
                         <span className="text-blue-400 text-xs font-mono flex items-center gap-1">
-                          <Clock className="w-3 h-3" /> Elapsed: {Math.floor(elapsedTime / 60)}:{(elapsedTime % 60).toString().padStart(2, '0')}
+                          <Clock className="w-3 h-3" /> Elapsed: {Math.floor((job?.elapsedSeconds ?? 0) / 60)}:{((job?.elapsedSeconds ?? 0) % 60).toString().padStart(2, '0')}
                         </span>
                       )}
                       {estimatedTimeRemaining && (
@@ -405,13 +420,13 @@ export default function Home() {
                     {statusLog.length > 0 ? (
                       <>
                         {statusLog.slice(-6).map((log, i, arr) => (
-                          <p key={i} className={i === arr.length - 1 && !error && loading ? 'text-blue-300 typing-effect' : 'text-gray-500'}>
+                          <p key={i} className={i === arr.length - 1 && !shownError && loading ? 'text-blue-300 typing-effect' : 'text-gray-500'}>
                             <span className="text-gray-600 text-xs mr-2">[{log.time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}]</span>
                             {log.msg}
                           </p>
                         ))}
-                        {error && (
-                          <p className="text-red-400 mt-2">Error: {error}</p>
+                        {shownError && (
+                          <p className="text-red-400 mt-2">Error: {shownError}</p>
                         )}
                       </>
                     ) : (
@@ -437,7 +452,7 @@ export default function Home() {
               </div>
 
               {/* Download Card */}
-              {downloadUrl && (
+              {job?.status === 'done' && job.downloadUrl && (
                 <div className="bg-green-50 border border-green-200 rounded-xl p-6 flex flex-col gap-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-4">
@@ -451,7 +466,7 @@ export default function Home() {
                     </div>
 
                     <a
-                      href={downloadUrl}
+                      href={job.downloadUrl}
                       download
                       className="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded-lg font-medium transition-colors shadow-sm"
                     >
@@ -459,7 +474,7 @@ export default function Home() {
                     </a>
                   </div>
 
-                  <audio controls src={downloadUrl} className="w-full mt-2" />
+                  <audio controls src={job.downloadUrl} className="w-full mt-2" />
                 </div>
               )}
             </div>
