@@ -5,10 +5,11 @@ import pLimit from 'p-limit';
 import { AudioProcessor, AudioChapter } from '@/lib/audio';
 import { chunkText } from '@/lib/chunks';
 import { downloadsDir, downloadUrl, jobsDir } from '@/lib/paths';
+import { DEFAULT_STYLE, styleInstruct } from '@/lib/styles';
 import { TtsClient } from '@/lib/tts';
 
 export type JobStatus = 'running' | 'interrupted' | 'failed' | 'done';
-export interface JobSettings { voice: string; speed: number; format: 'm4b' | 'mp3' }
+export interface JobSettings { voice: string; style: string; speed: number; format: 'm4b' | 'mp3' }
 export interface JobInput extends JobSettings { filename: string; chapters: { title: string; text: string }[] }
 export interface Job {
     id: string; status: JobStatus; message: string; error?: string; downloadUrl?: string;
@@ -20,7 +21,7 @@ export type JobView = Job & { elapsedSeconds: number };
 export class JobBusyError extends Error {}
 
 interface StoredChunk { chapter: number; title: string; text: string }
-interface StoredInput extends JobSettings { filename: string; chunks: StoredChunk[] }
+interface StoredInput extends Omit<JobSettings, 'style'> { style?: string; filename: string; chunks: StoredChunk[] }
 interface ActiveJob { job: Job; controller: AbortController; finished: Promise<void> }
 
 class JobCancelledError extends Error {}
@@ -129,13 +130,14 @@ async function run(job: Job, input: StoredInput, done: Set<number>, controller: 
     try {
         fs.mkdirSync(path.join(jobDir(job.id), 'chunks'), { recursive: true });
         const tts = new TtsClient();
+        const instruct = styleInstruct(input.style ?? DEFAULT_STYLE);
         const limit = pLimit(CONCURRENCY);
 
         const tasks = input.chunks.map((chunk, index) =>
             limit(async () => {
                 if (signal.aborted || done.has(index)) return;
                 try {
-                    const audio = await tts.generateAudio(chunk.text, input.voice, signal);
+                    const audio = await tts.generateAudio(chunk.text, input.voice, signal, instruct);
                     if (signal.aborted) return;
                     await writeChunk(job.id, index, audio);
                     job.completedChunks++;
@@ -233,7 +235,7 @@ export function startJob(input: JobInput): JobView {
         createdAt: now,
         startedAt: now,
     };
-    const stored: StoredInput = { voice: input.voice, speed: input.speed, format: input.format, filename: input.filename, chunks };
+    const stored: StoredInput = { voice: input.voice, style: input.style, speed: input.speed, format: input.format, filename: input.filename, chunks };
 
     fs.mkdirSync(path.join(jobDir(id), 'chunks'), { recursive: true });
     writeJson(path.join(jobDir(id), 'input.json'), stored);

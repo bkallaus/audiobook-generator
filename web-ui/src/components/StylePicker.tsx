@@ -8,7 +8,7 @@ interface StylePickerProps {
 
 export function StylePicker({ selectedStyle, onStyleSelect }: StylePickerProps) {
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap gap-1 bg-gray-100 p-1 rounded-lg">
       {STYLES.map((style) => (
         <button
           key={style.id}

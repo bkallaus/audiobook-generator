@@ -4,6 +4,8 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { Upload, Play, Loader2, FileAudio, FileText, CheckCircle, Clock, Minus, Plus, RotateCw } from 'lucide-react';
 import { VoicePicker } from '@/components/VoicePicker';
+import { StylePicker } from '@/components/StylePicker';
+import { DEFAULT_STYLE } from '@/lib/styles';
 import { DEFAULT_VOICE } from '@/lib/voices';
 import { estimateRemaining } from '@/lib/eta';
 import type { JobView } from '@/lib/jobs';
@@ -17,6 +19,7 @@ const notify = (title: string, body: string) => {
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
   const [voice, setVoice] = useState(DEFAULT_VOICE);
+  const [style, setStyle] = useState(DEFAULT_STYLE);
   const [speed, setSpeed] = useState(1.0);
   const [job, setJob] = useState<JobView | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -137,6 +140,7 @@ export default function Home() {
       formData.append('text', textInput);
     }
     formData.append('voice', voice);
+    formData.append('style', style);
     formData.append('speed', speed.toString());
     formData.append('format', format);
 
@@ -289,7 +293,7 @@ export default function Home() {
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Voice Model</label>
                   <div className="mt-2">
-                    <VoicePicker selectedVoice={voice} onVoiceSelect={setVoice} />
+                    <VoicePicker selectedVoice={voice} onVoiceSelect={setVoice} style={style} />
                   </div>
                 </div>
 
@@ -321,6 +325,10 @@ export default function Home() {
                     onChange={(e) => setSpeed(parseFloat(e.target.value))}
                     className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600 mt-3"
                   />
+                  <div className="space-y-2 pt-4">
+                    <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Narration Style</label>
+                    <StylePicker selectedStyle={style} onStyleSelect={setStyle} />
+                  </div>
                 </div>
               </div>
 
