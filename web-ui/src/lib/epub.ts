@@ -19,10 +19,10 @@ export class EpubParser {
                     // Iterate over flow to get chapters in order
                     for (const chapterId of epub.flow) {
                         if (!chapterId.id) continue;
-                        const chapter = await new Promise<any>((res, rej) => {
+                        const chapter = await new Promise<{ id: string; title?: string; text: string }>((res, rej) => {
                             epub.getChapter(chapterId.id!, (err, text) => {
                                 if (err) rej(err);
-                                else res({ ...chapterId, text });
+                                else res({ ...chapterId, id: chapterId.id!, text: text as string });
                             });
                         });
 
