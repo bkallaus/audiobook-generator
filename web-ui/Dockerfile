@@ -36,9 +36,8 @@ RUN apk add --no-cache ffmpeg
 # Copy public directory
 COPY --from=builder /app/public ./public
 
-# Set permissions for downloads directory
-# We need to ensure the directory exists and is writable by the nextjs user
-RUN mkdir -p ./public/downloads && chown -R nextjs:nodejs ./public/downloads
+# Data directory for generated audiobooks, writable by the nextjs user
+RUN mkdir -p /app/data && chown -R nextjs:nodejs /app/data
 
 # Automatically leverage output traces to reduce image size
 # https://nextjs.org/docs/advanced-features/output-file-tracing

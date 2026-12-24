@@ -40,5 +40,6 @@ yarn-error.log*
 *.tsbuildinfo
 
 # Generated Audiobooks
+/data/
 /public/downloads/*
 !/public/downloads/.gitkeep
