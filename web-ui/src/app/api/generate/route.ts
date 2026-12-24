@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { EpubParser } from '@/lib/epub';
 import { TtsClient } from '@/lib/tts';
 import { DEFAULT_VOICE, isValidVoice } from '@/lib/voices';
-import { AudioProcessor } from '@/lib/audio';
+import { AudioProcessor, AudioChapter } from '@/lib/audio';
 import { chunkText } from '@/lib/chunks';
 import { downloadsDir, downloadUrl } from '@/lib/paths';
 import path from 'path';
@@ -92,7 +92,7 @@ async function processChapters(
     voice: string,
     signal: AbortSignal,
     sendEvent: (data: Record<string, unknown>) => void
-): Promise<string[]> {
+): Promise<AudioChapter[]> {
     // 1. Pre-calculate all chunks
     interface ChunkTask {
         text: string;
@@ -169,7 +169,17 @@ async function processChapters(
 
     if (signal.aborted) throw new Error('Generation aborted');
 
-    return audioFilePaths;
+    const grouped: AudioChapter[] = [];
+    allChunks.forEach((task, index) => {
+        const last = grouped[grouped.length - 1];
+        if (last && allChunks[index - 1].chapterIndex === task.chapterIndex) {
+            last.files.push(audioFilePaths[index]);
+        } else {
+            grouped.push({ title: task.chapterTitle, files: [audioFilePaths[index]] });
+        }
+    });
+
+    return grouped;
 }
 
 // --- Main Handler ---
@@ -209,7 +219,7 @@ export async function POST(req: NextRequest) {
 
                 // 3. Generate Audio (Parallel Chunks)
                 const tts = new TtsClient();
-                const audioFilePaths = await processChapters(
+                const audioChapters = await processChapters(
                     chapters,
                     bookDir,
                     tts,
@@ -221,7 +231,7 @@ export async function POST(req: NextRequest) {
                 // 4. Merge Audio Files
                 sendEvent({ type: 'status', message: 'Merging audio files...' });
                 const outputPath = await AudioProcessor.mergeAudio(
-                    audioFilePaths,
+                    audioChapters,
                     outputDir,
                     filename,
                     outputFormat,

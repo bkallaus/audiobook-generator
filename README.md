@@ -8,7 +8,7 @@ A local, privacy-focused web application to generate audiobooks from EPUB or Tex
 *   **GPU Accelerated**: The TTS model runs on the Apple Silicon GPU (Metal) through MLX. Concurrent chunks are batched on the GPU (~6x faster than real time on an M5 Pro).
 *   **Format Support**:
     *   **Input**: EPUB (`.epub`) and Text (`.txt`) files, or direct text input.
-    *   **Output**: M4B Audiobooks (`.m4b`), or standard MP3 (`.mp3`) files.
+    *   **Output**: M4B Audiobooks (`.m4b`) with chapters, or standard MP3 (`.mp3`) files.
 *   **Voice Selection**: Qwen3-TTS preset speakers (`aiden`, `ryan`, `serena`, `vivian`, `ono_anna`, `sohee`, `uncle_fu`).
 *   **Speed Control**: Adjust the playback speed (0.5x to 2.0x), applied pitch-preserving with ffmpeg.
 *   **Real-time Progress**: View detailed progress as parallel workers generate audio chunks.
