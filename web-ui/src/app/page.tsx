@@ -5,6 +5,7 @@ import { useDropzone } from 'react-dropzone';
 import { Upload, Play, Loader2, FileAudio, FileText, CheckCircle, Clock, Minus, Plus } from 'lucide-react';
 import { VoicePicker } from '@/components/VoicePicker';
 import { DEFAULT_VOICE } from '@/lib/voices';
+import { estimateRemaining } from '@/lib/eta';
 
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
@@ -16,7 +17,6 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [statusLog, setStatusLog] = useState<{time: Date, msg: string}[]>([]);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
-  const [startTime, setStartTime] = useState<number | null>(null);
   const [estimatedTimeRemaining, setEstimatedTimeRemaining] = useState<string | null>(null);
   const [elapsedTime, setElapsedTime] = useState<number>(0);
 
@@ -68,7 +68,7 @@ export default function Home() {
     setDownloadUrl(null);
     setStatusLog([{time: new Date(), msg: 'Initializing generation...'}]);
     setProgress(0);
-    setStartTime(Date.now());
+    const startedAt = Date.now();
     setEstimatedTimeRemaining(null);
 
     const controller = new AbortController();
@@ -116,19 +116,10 @@ export default function Home() {
               setStatusLog(prev => [...prev, { time: new Date(), msg: `Processing Chapter ${data.chapterIndex}/${data.totalChapters}: ${data.chapterTitle}` }]);
               setProgress(data.progress);
 
-              if (data.processedCharacters && data.totalCharacters && startTime) {
-                const elapsed = (Date.now() - startTime!) / 1000; // seconds
-                if (elapsed > 5 && data.processedCharacters > 0) {
-                  const charsPerSec = data.processedCharacters / elapsed;
-                  const remainingChars = data.totalCharacters - data.processedCharacters;
-                  const remainingSeconds = remainingChars / charsPerSec;
-
-                  if (remainingSeconds > 60) {
-                    setEstimatedTimeRemaining(`${Math.ceil(remainingSeconds / 60)} minutes remaining`);
-                  } else {
-                    setEstimatedTimeRemaining(`${Math.ceil(remainingSeconds)} seconds remaining`);
-                  }
-                }
+              if (data.processedCharacters && data.totalCharacters) {
+                setEstimatedTimeRemaining(
+                  estimateRemaining(data.processedCharacters, data.totalCharacters, (Date.now() - startedAt) / 1000)
+                );
               }
             } else if (data.type === 'status') {
               setStatusLog(prev => [...prev, { time: new Date(), msg: data.message }]);
@@ -178,6 +169,7 @@ export default function Home() {
     } finally {
       setLoading(false);
       setAbortController(null);
+      setEstimatedTimeRemaining(null);
     }
   };
 
