@@ -11,8 +11,9 @@ A local, privacy-focused web application to generate audiobooks from EPUB or Tex
     *   **Output**: M4B Audiobooks (`.m4b`) with chapters, or standard MP3 (`.mp3`) files.
 *   **Voice Selection**: Qwen3-TTS preset speakers (`aiden`, `ryan`, `serena`, `vivian`, `ono_anna`, `sohee`, `uncle_fu`).
 *   **Speed Control**: Adjust the playback speed (0.5x to 2.0x), applied pitch-preserving with ffmpeg.
-*   **Real-time Progress**: View detailed progress as parallel workers generate audio chunks.
-*   **Stop Generation**: Ability to cancel the process at any time.
+*   **Background Jobs**: Generation runs on the server and is saved to disk. Closing or reloading the tab does not stop it; the page reconnects to the running job and shows its progress.
+*   **Resume**: If a chunk fails or the server is restarted, press Resume. Finished chunks are kept and only the missing ones are generated.
+*   **Stop Generation**: Cancels the job and deletes its working files. Finished audiobooks are never deleted.
 
 ## Prerequisites
 
@@ -46,6 +47,7 @@ A local, privacy-focused web application to generate audiobooks from EPUB or Tex
 | `TTS_MODEL` | `start.sh` and web UI | `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` |
 | `TTS_HOST` / `TTS_PORT` | `start.sh` | `127.0.0.1` / `8000` |
 | `TTS_BASE_URL` | web UI | `http://localhost:8000/v1` |
+| `DATA_DIR` | web UI | `web-ui/data` (finished audiobooks in `downloads/`, the current job in `jobs/`) |
 
 Lighter/faster alternative: `mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit` (same voices). Set `TTS_MODEL` for both processes.
 
