@@ -16,4 +16,4 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       # Persist downloads
-      - ./web-ui/public/downloads:/app/public/downloads
+      - ./web-ui/data:/app/data

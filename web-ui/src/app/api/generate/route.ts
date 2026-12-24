@@ -4,6 +4,7 @@ import { TtsClient } from '@/lib/tts';
 import { DEFAULT_VOICE, isValidVoice } from '@/lib/voices';
 import { AudioProcessor } from '@/lib/audio';
 import { chunkText } from '@/lib/chunks';
+import { downloadsDir, downloadUrl } from '@/lib/paths';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
@@ -202,7 +203,7 @@ export async function POST(req: NextRequest) {
 
                 // 2. Setup Directories
                 const safeFilename = filename.replace(/[^a-z0-9]/gi, '_').toLowerCase();
-                const outputDir = path.join(process.cwd(), 'public', 'downloads');
+                const outputDir = downloadsDir();
                 const bookDir = path.join(outputDir, safeFilename);
                 ensureDir(bookDir);
 
@@ -229,11 +230,10 @@ export async function POST(req: NextRequest) {
                 );
 
                 // 5. Return Result
-                const downloadUrl = `/downloads/${path.basename(outputPath)}`;
                 sendEvent({
                     type: 'result',
                     success: true,
-                    downloadUrl,
+                    downloadUrl: downloadUrl(path.basename(outputPath)),
                     stats: {
                         chapters: chapters.length,
                         duration: 'Unknown'
