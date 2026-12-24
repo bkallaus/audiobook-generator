@@ -94,7 +94,7 @@ async function processChapters(
     tts: TtsClient,
     voice: string,
     signal: AbortSignal,
-    sendEvent: (data: any) => void
+    sendEvent: (data: Record<string, unknown>) => void
 ): Promise<string[]> {
     // 1. Pre-calculate all chunks
     interface ChunkTask {
@@ -104,7 +104,7 @@ async function processChapters(
         chunkIndex: number;
     }
 
-    let allChunks: ChunkTask[] = [];
+    const allChunks: ChunkTask[] = [];
     const totalCharacters = chapters.reduce((acc, chapter) => acc + chapter.text.length, 0);
 
     // Chunking Logic
@@ -223,7 +223,7 @@ export async function POST(req: NextRequest) {
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
         async start(controller) {
-            const sendEvent = (data: any) => {
+            const sendEvent = (data: Record<string, unknown>) => {
                 controller.enqueue(encoder.encode(JSON.stringify(data) + '\n'));
             };
 
@@ -272,9 +272,9 @@ export async function POST(req: NextRequest) {
                 });
                 controller.close();
 
-            } catch (error: any) {
+            } catch (error: unknown) {
                 console.error('Generation error:', error);
-                sendEvent({ type: 'error', error: error.message || 'Internal Server Error' });
+                sendEvent({ type: 'error', error: error instanceof Error ? error.message : 'Internal Server Error' });
                 controller.close();
             }
         }
