@@ -73,6 +73,11 @@ describe('summarizeChapters', () => {
         expect(selectedOf([title, 'Other'])).toEqual([true, true]);
     });
 
+    it('keeps a long untitled opening ticked because it may hold real chapters', () => {
+        const summaries = summarizeChapters([chapter('Front matter', 'x'.repeat(5001)), chapter('Chapter 1')]);
+        expect(summaries.map(c => c.selected)).toEqual([true, true]);
+    });
+
     it('selects everything when every title looks like front or back matter', () => {
         expect(selectedOf(['Cover', 'Contents', 'Index'])).toEqual([true, true, true]);
     });
