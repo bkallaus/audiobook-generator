@@ -10,6 +10,7 @@ A local, privacy-focused web application to generate audiobooks from EPUB or Tex
     *   **Input**: EPUB (`.epub`) and Text (`.txt`) files, or direct text input.
     *   **Output**: M4B Audiobooks (`.m4b`) with chapters, or standard MP3 (`.mp3`) files.
 *   **Voice Selection**: Qwen3-TTS preset speakers (`aiden`, `ryan`, `serena`, `vivian`, `ono_anna`, `sohee`, `uncle_fu`).
+*   **Narration Styles**: Neutral, Storyteller, Dramatic, Calm or Clear. Voice previews play in the chosen style. The lighter 0.6B model may ignore styles.
 *   **Speed Control**: Adjust the playback speed (0.5x to 2.0x), applied pitch-preserving with ffmpeg.
 *   **Background Jobs**: Generation runs on the server and is saved to disk. Closing or reloading the tab does not stop it; the page reconnects to the running job and shows its progress.
 *   **Resume**: If a chunk fails or the server is restarted, press Resume. Finished chunks are kept and only the missing ones are generated.

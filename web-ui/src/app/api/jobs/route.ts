@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { parseInput } from '@/lib/input';
 import { JobBusyError, latestJob, startJob } from '@/lib/jobs';
+import { DEFAULT_STYLE, isValidStyle } from '@/lib/styles';
 import { DEFAULT_VOICE, isValidVoice } from '@/lib/voices';
 
 export const dynamic = 'force-dynamic';
@@ -12,11 +13,15 @@ export async function GET() {
 export async function POST(req: NextRequest) {
     const form = await req.formData();
     const voice = (form.get('voice') as string | null) || DEFAULT_VOICE;
+    const style = (form.get('style') as string | null) || DEFAULT_STYLE;
     const speed = Number((form.get('speed') as string | null) || '1.0');
     const format = (form.get('format') as string | null) || 'm4b';
 
     if (!isValidVoice(voice)) {
         return NextResponse.json({ error: `Unknown voice: ${voice}` }, { status: 400 });
+    }
+    if (!isValidStyle(style)) {
+        return NextResponse.json({ error: `Unknown style: ${style}` }, { status: 400 });
     }
     if (!Number.isFinite(speed) || speed < 0.5 || speed > 2) {
         return NextResponse.json({ error: 'Speed must be between 0.5 and 2' }, { status: 400 });
@@ -37,7 +42,7 @@ export async function POST(req: NextRequest) {
     }
 
     try {
-        const job = startJob({ voice, speed, format, filename: parsed.filename, chapters: parsed.chapters });
+        const job = startJob({ voice, style, speed, format, filename: parsed.filename, chapters: parsed.chapters });
         return NextResponse.json(job, { status: 201 });
     } catch (error) {
         if (error instanceof JobBusyError) {

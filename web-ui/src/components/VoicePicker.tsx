@@ -1,13 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Play, Square, Loader2, Check } from 'lucide-react';
 import { VOICES } from '@/lib/voices';
+import { DEFAULT_STYLE } from '@/lib/styles';
 
 interface VoicePickerProps {
   selectedVoice: string;
   onVoiceSelect: (voiceId: string) => void;
+  style?: string;
 }
 
-export function VoicePicker({ selectedVoice, onVoiceSelect }: VoicePickerProps) {
+export function VoicePicker({ selectedVoice, onVoiceSelect, style = DEFAULT_STYLE }: VoicePickerProps) {
   const [playingVoice, setPlayingVoice] = useState<string | null>(null);
   const [loadingVoice, setLoadingVoice] = useState<string | null>(null);
   const [genderFilter, setGenderFilter] = useState<'All' | 'Male' | 'Female'>('All');
@@ -46,7 +48,7 @@ export function VoicePicker({ selectedVoice, onVoiceSelect }: VoicePickerProps) 
     setLoadingVoice(voiceId);
 
     try {
-      const audio = new Audio(`/api/sample?voice=${voiceId}`);
+      const audio = new Audio(`/api/sample?voice=${voiceId}&style=${encodeURIComponent(style)}`);
       audioRef.current = audio;
 
       audio.onended = () => {

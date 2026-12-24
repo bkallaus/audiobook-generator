@@ -6,6 +6,7 @@ import os from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type * as JobsModule from './jobs';
+import { styleInstruct } from './styles';
 
 let jobs: typeof JobsModule;
 let server: http.Server;
@@ -14,12 +15,13 @@ let mp3: Buffer;
 const previous = { dataDir: process.env.DATA_DIR, ttsUrl: process.env.TTS_BASE_URL };
 
 let requested: string[];
+let instructs: (string | undefined)[];
 let failOn: string[];
 let delays: Record<string, number>;
 let gate: Promise<void> | null;
 
 const para = (label: string) => `${label} ${'word '.repeat(190)}`.trim();
-const settings = { voice: 'aiden', speed: 1, format: 'mp3' as const };
+const settings = { voice: 'aiden', style: 'neutral', speed: 1, format: 'mp3' as const };
 const chapters = [
     { title: 'Alpha', text: `${para('A1')}\n${para('A2')}` },
     { title: 'Beta', text: para('B1') },
@@ -43,7 +45,9 @@ beforeAll(async () => {
         const body: Buffer[] = [];
         req.on('data', c => body.push(c));
         req.on('end', async () => {
-            const text: string = JSON.parse(Buffer.concat(body).toString()).input;
+            const payload = JSON.parse(Buffer.concat(body).toString());
+            const text: string = payload.input;
+            instructs.push(payload.instruct);
             const label = text.split(' ')[0];
             requested.push(label);
             if (gate) await gate;
@@ -75,6 +79,7 @@ afterAll(async () => {
 
 beforeEach(() => {
     requested = [];
+    instructs = [];
     failOn = [];
     delays = {};
     gate = null;
@@ -151,6 +156,43 @@ describe('jobs', () => {
         const done = jobs.getJob(started.id)!;
         expect(done.status).toBe('done');
         expect(chapterTitles(path.join(root, 'data', 'downloads', 'Resume.mp3'))).toEqual(['Alpha', 'Beta']);
+    });
+
+    it('keeps the style a job started with when it is resumed', async () => {
+        failOn = ['A2'];
+        delays = { A2: 200 };
+        const started = jobs.startJob({ ...settings, style: 'dramatic', filename: 'Styled', chapters });
+        await jobs.waitForJob(started.id);
+        expect(jobs.getJob(started.id)!.status).toBe('failed');
+        const stored = JSON.parse(fs.readFileSync(path.join(jobFolder(started.id), 'input.json'), 'utf-8'));
+        expect(stored.style).toBe('dramatic');
+        expect(instructs.length).toBeGreaterThan(0);
+        expect(instructs.every(i => i === styleInstruct('dramatic'))).toBe(true);
+
+        failOn = [];
+        instructs = [];
+        jobs.resumeJob(started.id);
+        await jobs.waitForJob(started.id);
+        expect(jobs.getJob(started.id)!.status).toBe('done');
+        expect(instructs).toEqual([styleInstruct('dramatic')]);
+    });
+
+    it('resumes a job saved without a style as neutral', async () => {
+        failOn = ['A2'];
+        delays = { A2: 200 };
+        const started = jobs.startJob({ ...settings, filename: 'Legacy', chapters });
+        await jobs.waitForJob(started.id);
+        const file = path.join(jobFolder(started.id), 'input.json');
+        const stored = JSON.parse(fs.readFileSync(file, 'utf-8'));
+        delete stored.style;
+        fs.writeFileSync(file, JSON.stringify(stored));
+
+        failOn = [];
+        instructs = [];
+        jobs.resumeJob(started.id);
+        await jobs.waitForJob(started.id);
+        expect(jobs.getJob(started.id)!.status).toBe('done');
+        expect(instructs).toEqual([undefined]);
     });
 
     it('reports a running job missing from memory as interrupted', async () => {

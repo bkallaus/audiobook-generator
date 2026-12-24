@@ -60,6 +60,11 @@ describe('POST /api/jobs validation', () => {
         expect(res.status).toBe(400);
     });
 
+    it('rejects an unknown style', async () => {
+        const res = await routes.list.POST(form({ text: 'hello', style: 'robotic' }));
+        expect(res.status).toBe(400);
+    });
+
     it.each(['0.4', '2.1', 'fast'])('rejects speed %s', async speed => {
         const res = await routes.list.POST(form({ text: 'hello', speed }));
         expect(res.status).toBe(400);
