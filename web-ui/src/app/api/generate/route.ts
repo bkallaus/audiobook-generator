@@ -3,15 +3,11 @@ import { EpubParser } from '@/lib/epub';
 import { TtsClient } from '@/lib/tts';
 import { DEFAULT_VOICE, isValidVoice } from '@/lib/voices';
 import { AudioProcessor } from '@/lib/audio';
+import { chunkText } from '@/lib/chunks';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import pLimit from 'p-limit';
-
-// Max characters per TTS request. Qwen3-TTS is autoregressive, so shorter
-// chunks keep each request well under the server's audio-token ceiling and
-// limit quality drift over long passages (~1200 chars ≈ 75s of speech).
-const MAX_CHUNK_CHARS = 1200;
 
 // --- Helper Functions ---
 
@@ -115,41 +111,14 @@ async function processChapters(
             continue;
         }
 
-        const paragraphs = chapter.text.split(/\n+/);
-        let currentChunkParts: string[] = [];
-        let currentChunkLen = -1; // Start at -1 to offset the first space
-        let chunkIndex = 0;
-
-        for (const p of paragraphs) {
-            const trimmedP = p.trim();
-            if (!trimmedP) continue;
-
-            if (currentChunkLen + 1 + trimmedP.length > MAX_CHUNK_CHARS) {
-                if (currentChunkParts.length > 0) {
-                    allChunks.push({
-                        text: currentChunkParts.join(' '),
-                        chapterTitle: chapter.title,
-                        chapterIndex: globalChapterIndex,
-                        chunkIndex: chunkIndex,
-                    });
-                    chunkIndex++;
-                }
-                currentChunkParts = [trimmedP];
-                currentChunkLen = trimmedP.length;
-            } else {
-                currentChunkParts.push(trimmedP);
-                currentChunkLen += 1 + trimmedP.length;
-            }
-        }
-
-        if (currentChunkParts.length > 0) {
+        chunkText(chapter.text).forEach((text, chunkIndex) => {
             allChunks.push({
-                text: currentChunkParts.join(' '),
+                text,
                 chapterTitle: chapter.title,
                 chapterIndex: globalChapterIndex,
-                chunkIndex: chunkIndex,
+                chunkIndex,
             });
-        }
+        });
         globalChapterIndex++;
     }
 
