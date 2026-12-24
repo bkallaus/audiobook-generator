@@ -82,4 +82,49 @@ describe('AudioProcessor.mergeAudio', () => {
             });
         }
     }
+
+    describe('metadata and cover', () => {
+        let cover: string;
+        let corrupt: string;
+
+        beforeAll(() => {
+            cover = path.join(dir, 'cover.png');
+            execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=64x64', '-frames:v', '1', cover]);
+            corrupt = path.join(dir, 'corrupt.png');
+            fs.writeFileSync(corrupt, 'not an image');
+        });
+
+        for (const format of ['m4b', 'mp3'] as const) {
+            it(`writes tags, cover and chapters to ${format}`, async () => {
+                const out = await AudioProcessor.mergeAudio(
+                    chapters, dir, `tagged-${format}`, format,
+                    { title: 'The Book', author: 'A. Writer', coverPath: cover }
+                );
+                const result = probe(out, ['-show_chapters', '-show_streams', '-show_format']);
+                const tags = Object.fromEntries(
+                    Object.entries(result.format.tags as Record<string, string>).map(([k, v]) => [k.toLowerCase(), v])
+                );
+                expect(tags.title).toBe('The Book');
+                expect(tags.artist).toBe('A. Writer');
+                expect(tags.album).toBe('The Book');
+                expect(tags.album_artist).toBe('A. Writer');
+                const video = result.streams.filter((s: { codec_type: string }) => s.codec_type === 'video');
+                expect(video).toHaveLength(1);
+                expect(video[0].disposition.attached_pic).toBe(1);
+                expect(result.chapters).toHaveLength(2);
+                expect(result.chapters[0].tags.title).toBe('First; Chapter');
+            });
+
+            it(`still produces ${format} audio when the cover is corrupt`, async () => {
+                const out = await AudioProcessor.mergeAudio(
+                    chapters, dir, `corrupt-${format}`, format,
+                    { title: 'The Book', coverPath: corrupt }
+                );
+                const result = probe(out, ['-show_chapters', '-show_streams']);
+                expect(result.streams.some((s: { codec_type: string }) => s.codec_type === 'video')).toBe(false);
+                expect(result.streams.some((s: { codec_type: string }) => s.codec_type === 'audio')).toBe(true);
+                expect(result.chapters).toHaveLength(2);
+            });
+        }
+    });
 });

@@ -9,6 +9,7 @@ A local, privacy-focused web application to generate audiobooks from EPUB or Tex
 *   **Format Support**:
     *   **Input**: EPUB (`.epub`) and Text (`.txt`) files, or direct text input.
     *   **Output**: M4B Audiobooks (`.m4b`) with chapters, or standard MP3 (`.mp3`) files.
+*   **Book Metadata**: EPUB uploads carry their title, author and cover (JPEG or PNG) into the audiobook tags. Without them, the file name is the title. A bad cover is skipped and never fails a job.
 *   **Voice Selection**: Qwen3-TTS preset speakers (`aiden`, `ryan`, `serena`, `vivian`, `ono_anna`, `sohee`, `uncle_fu`).
 *   **Narration Styles**: Neutral, Storyteller, Dramatic, Calm or Clear. Voice previews play in the chosen style. The lighter 0.6B model may ignore styles.
 *   **Speed Control**: Adjust the playback speed (0.5x to 2.0x), applied pitch-preserving with ffmpeg.

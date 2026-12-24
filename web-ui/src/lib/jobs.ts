@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import pLimit from 'p-limit';
 import { AudioProcessor, AudioChapter } from '@/lib/audio';
+import type { BookCover } from '@/lib/epub';
 import { chunkText } from '@/lib/chunks';
 import { downloadsDir, downloadUrl, jobsDir } from '@/lib/paths';
 import { DEFAULT_STYLE, styleInstruct } from '@/lib/styles';
@@ -10,7 +11,7 @@ import { TtsClient } from '@/lib/tts';
 
 export type JobStatus = 'running' | 'interrupted' | 'failed' | 'done';
 export interface JobSettings { voice: string; style: string; speed: number; format: 'm4b' | 'mp3' }
-export interface JobInput extends JobSettings { filename: string; chapters: { title: string; text: string }[] }
+export interface JobInput extends JobSettings { filename: string; title: string; author?: string; cover?: BookCover; chapters: { title: string; text: string }[] }
 export interface Job {
     id: string; status: JobStatus; message: string; error?: string; downloadUrl?: string;
     filename: string; totalChunks: number; completedChunks: number;
@@ -21,7 +22,9 @@ export type JobView = Job & { elapsedSeconds: number };
 export class JobBusyError extends Error {}
 
 interface StoredChunk { chapter: number; title: string; text: string }
-interface StoredInput extends Omit<JobSettings, 'style'> { style?: string; filename: string; chunks: StoredChunk[] }
+interface StoredInput extends Omit<JobSettings, 'style'> {
+    style?: string; filename: string; title?: string; author?: string; coverFile?: string; chunks: StoredChunk[];
+}
 interface ActiveJob { job: Job; controller: AbortController; finished: Promise<void> }
 
 class JobCancelledError extends Error {}
@@ -119,6 +122,14 @@ const uniqueName = (dir: string, name: string) => {
 const safeName = (filename: string) =>
     filename.replace(/[\\/\0]/g, '_').replace(/^[\s.]+/, '').trim() || 'audiobook';
 
+const COVER_FILE = /^cover\.(jpg|png)$/;
+
+const coverPathFor = (id: string, input: StoredInput): string | undefined => {
+    if (!input.coverFile || !COVER_FILE.test(input.coverFile)) return undefined;
+    const file = path.join(jobDir(id), input.coverFile);
+    return fs.existsSync(file) ? file : undefined;
+};
+
 const isCancelled = (controller: AbortController) =>
     controller.signal.aborted && controller.signal.reason instanceof JobCancelledError;
 
@@ -174,7 +185,7 @@ async function run(job: Job, input: StoredInput, done: Set<number>, controller: 
             jobDir(job.id),
             safeName(input.filename),
             input.format,
-            { title: input.filename },
+            { title: input.title || input.filename, author: input.author, coverPath: coverPathFor(job.id, input) },
             input.speed
         );
         if (isCancelled(controller)) return;
@@ -235,9 +246,14 @@ export function startJob(input: JobInput): JobView {
         createdAt: now,
         startedAt: now,
     };
-    const stored: StoredInput = { voice: input.voice, style: input.style, speed: input.speed, format: input.format, filename: input.filename, chunks };
+    const coverFile = input.cover ? `cover.${input.cover.extension}` : undefined;
+    const stored: StoredInput = {
+        voice: input.voice, style: input.style, speed: input.speed, format: input.format,
+        filename: input.filename, title: input.title, author: input.author, coverFile, chunks,
+    };
 
     fs.mkdirSync(path.join(jobDir(id), 'chunks'), { recursive: true });
+    if (input.cover && coverFile) fs.writeFileSync(path.join(jobDir(id), coverFile), input.cover.data);
     writeJson(path.join(jobDir(id), 'input.json'), stored);
     saveJob(job);
     return launch(job, stored, new Set());

@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
     }
 
     try {
-        const job = startJob({ voice, style, speed, format, filename: parsed.filename, chapters: parsed.chapters });
+        const job = startJob({ voice, style, speed, format, filename: parsed.filename, title: parsed.title, author: parsed.author, cover: parsed.cover, chapters: parsed.chapters });
         return NextResponse.json(job, { status: 201 });
     } catch (error) {
         if (error instanceof JobBusyError) {
