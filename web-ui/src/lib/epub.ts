@@ -1,10 +1,45 @@
 import EPub from 'epub2';
+import { convert } from 'html-to-text';
 
 export interface Chapter {
-    id: string;
     title: string;
-    content: string; // HTML content
-    text: string;    // Plain text content
+    text: string;
+}
+
+const FRONT_MATTER_TITLE = 'Front matter';
+
+const HTML_OPTIONS = {
+    wordwrap: false as const,
+    selectors: [
+        { selector: 'img', format: 'skip' },
+        { selector: 'hr', format: 'skip' },
+        { selector: 'a', options: { ignoreHref: true } },
+        { selector: 'ul', options: { itemPrefix: ' ' } },
+        ...['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map((selector) => ({
+            selector,
+            options: { uppercase: false },
+        })),
+        { selector: 'td', format: 'block' },
+        { selector: 'th', format: 'block' },
+    ],
+};
+
+function htmlToParagraphs(html: string): string {
+    return convert(html, HTML_OPTIONS)
+        .split('\n')
+        .map((line) => line.replace(/[ \t ]+/g, ' ').trim())
+        .filter((line) => line.length > 0)
+        .join('\n');
+}
+
+function stripAnchor(href: string): string {
+    return href.split('#')[0];
+}
+
+function headingTitle(html: string): string | undefined {
+    const match = html.match(/<h[12][^>]*>([\s\S]*?)<\/h[12]>/i);
+    if (!match) return undefined;
+    return htmlToParagraphs(match[1]).replace(/\s*\n\s*/g, ' ') || undefined;
 }
 
 export class EpubParser {
@@ -16,26 +51,36 @@ export class EpubParser {
                 try {
                     const chapters: Chapter[] = [];
 
-                    // Iterate over flow to get chapters in order
-                    for (const chapterId of epub.flow) {
-                        if (!chapterId.id) continue;
-                        const chapter = await new Promise<{ id: string; title?: string; text: string }>((res, rej) => {
-                            epub.getChapter(chapterId.id!, (err, text) => {
+                    const tocTitles = new Map<string, string>();
+                    for (const entry of epub.toc) {
+                        if (!entry.href || !entry.title) continue;
+                        const key = stripAnchor(entry.href);
+                        if (!tocTitles.has(key)) tocTitles.set(key, entry.title);
+                    }
+
+                    for (const item of epub.flow) {
+                        if (!item.id) continue;
+                        const html = await new Promise<string>((res, rej) => {
+                            epub.getChapter(item.id!, (err, text) => {
                                 if (err) rej(err);
-                                else res({ ...chapterId, id: chapterId.id!, text: text as string });
+                                else res(text as string);
                             });
                         });
 
-                        // Basic HTML to Text stripping (can be improved)
-                        const plainText = chapter.text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+                        const text = htmlToParagraphs(html);
+                        if (text.length === 0) continue;
 
-                        if (plainText.length > 0) {
-                            chapters.push({
-                                id: chapter.id,
-                                title: chapter.title || 'Untitled',
-                                content: chapter.text,
-                                text: plainText
-                            });
+                        const title =
+                            (item.href ? tocTitles.get(stripAnchor(item.href)) : undefined) ||
+                            headingTitle(html);
+
+                        if (title) {
+                            chapters.push({ title, text });
+                        } else if (chapters.length > 0) {
+                            const previous = chapters[chapters.length - 1];
+                            previous.text = `${previous.text}\n${text}`;
+                        } else {
+                            chapters.push({ title: FRONT_MATTER_TITLE, text });
                         }
                     }
                     resolve(chapters);

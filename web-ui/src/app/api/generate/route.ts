@@ -34,7 +34,7 @@ async function parseInput(file: File | null, textInput: string | null): Promise<
         // 2. Parse EPUB (or Text)
         if (file.name.endsWith('.epub')) {
             const parsedChapters = await EpubParser.parse(tempFilePath);
-            chapters = parsedChapters.map(c => ({ title: c.title, text: c.text }));
+            chapters = parsedChapters;
         } else {
             // Assume text file
             const text = fs.readFileSync(tempFilePath, 'utf-8');
