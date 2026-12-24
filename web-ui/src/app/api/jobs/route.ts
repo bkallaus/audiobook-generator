@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { selectChapters } from '@/lib/chapterSelection';
 import { parseInput } from '@/lib/input';
 import { JobBusyError, latestJob, startJob } from '@/lib/jobs';
 import { DEFAULT_STYLE, isValidStyle } from '@/lib/styles';
@@ -41,8 +42,15 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Could not read the uploaded file' }, { status: 400 });
     }
 
+    let chapters: typeof parsed.chapters;
     try {
-        const job = startJob({ voice, style, speed, format, filename: parsed.filename, title: parsed.title, author: parsed.author, cover: parsed.cover, chapters: parsed.chapters });
+        chapters = selectChapters(parsed.chapters, form.get('chapters') as string | null);
+    } catch {
+        return NextResponse.json({ error: 'Invalid chapter selection' }, { status: 400 });
+    }
+
+    try {
+        const job = startJob({ voice, style, speed, format, filename: parsed.filename, title: parsed.title, author: parsed.author, cover: parsed.cover, chapters });
         return NextResponse.json(job, { status: 201 });
     } catch (error) {
         if (error instanceof JobBusyError) {

@@ -5,6 +5,8 @@ import { useDropzone } from 'react-dropzone';
 import { Upload, Play, Loader2, FileAudio, FileText, CheckCircle, Clock, Minus, Plus, RotateCw } from 'lucide-react';
 import { VoicePicker } from '@/components/VoicePicker';
 import { StylePicker } from '@/components/StylePicker';
+import { ChapterPicker } from '@/components/ChapterPicker';
+import type { ChapterSummary } from '@/lib/chapterSelection';
 import { DEFAULT_STYLE } from '@/lib/styles';
 import { DEFAULT_VOICE } from '@/lib/voices';
 import { estimateRemaining } from '@/lib/eta';
@@ -26,6 +28,10 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [statusLog, setStatusLog] = useState<{time: Date, msg: string}[]>([]);
   const jobRef = useRef<JobView | null>(null);
+  const fileRef = useRef<File | null>(null);
+  const [chapters, setChapters] = useState<ChapterSummary[] | null>(null);
+  const [readingChapters, setReadingChapters] = useState(false);
+  const [chaptersError, setChaptersError] = useState<string | null>(null);
 
   const [inputMode, setInputMode] = useState<'file' | 'text'>('file');
   const [textInput, setTextInput] = useState('');
@@ -106,10 +112,34 @@ export default function Home() {
     };
   }, [loading, jobId, applyJob]);
 
-  const onDrop = useCallback((acceptedFiles: File[]) => {
-    if (acceptedFiles.length > 0) {
-      setFile(acceptedFiles[0]);
-      setError(null);
+  const onDrop = useCallback(async (acceptedFiles: File[]) => {
+    if (acceptedFiles.length === 0) return;
+    const dropped = acceptedFiles[0];
+    fileRef.current = dropped;
+    setFile(dropped);
+    setError(null);
+    setChapters(null);
+    setChaptersError(null);
+    if (!dropped.name.endsWith('.epub')) {
+      setReadingChapters(false);
+      return;
+    }
+
+    setReadingChapters(true);
+    try {
+      const body = new FormData();
+      body.append('file', dropped);
+      const response = await fetch('/api/chapters', { method: 'POST', body });
+      const data = await response.json();
+      if (fileRef.current !== dropped) return;
+      if (!response.ok) throw new Error(data.error || 'Could not read chapters');
+      setChapters(data.chapters);
+    } catch (err: unknown) {
+      if (fileRef.current !== dropped) return;
+      console.error(err);
+      setChaptersError(err instanceof Error ? err.message : 'Could not read chapters');
+    } finally {
+      if (fileRef.current === dropped) setReadingChapters(false);
     }
   }, []);
 
@@ -122,7 +152,13 @@ export default function Home() {
     maxFiles: 1
   });
 
+  const selectedCount = chapters ? chapters.filter(chapter => chapter.selected).length : 0;
+  const startBlocked = inputMode === 'file'
+    ? !file || readingChapters || chaptersError !== null || (chapters !== null && selectedCount === 0)
+    : !textInput.trim();
+
   const handleGenerate = async () => {
+    if (startBlocked) return;
     if (inputMode === 'file' && !file) return;
     if (inputMode === 'text' && !textInput.trim()) return;
 
@@ -136,6 +172,9 @@ export default function Home() {
     const formData = new FormData();
     if (inputMode === 'file' && file) {
       formData.append('file', file);
+      if (chapters) {
+        formData.append('chapters', JSON.stringify(chapters.filter(chapter => chapter.selected).map(chapter => chapter.index)));
+      }
     } else {
       formData.append('text', textInput);
     }
@@ -288,6 +327,18 @@ export default function Home() {
                 </div>
               )}
 
+              {inputMode === 'file' && readingChapters && (
+                <p className="text-sm text-gray-500 flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" /> Reading chapters...
+                </p>
+              )}
+              {inputMode === 'file' && chaptersError && (
+                <p className="text-sm text-red-600">{chaptersError}</p>
+              )}
+              {inputMode === 'file' && chapters && chapters.length >= 2 && (
+                <ChapterPicker chapters={chapters} speed={speed} onChange={setChapters} />
+              )}
+
               {/* Options Grid */}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
@@ -374,9 +425,9 @@ export default function Home() {
                   )}
                   <button
                     onClick={handleGenerate}
-                    disabled={(inputMode === 'file' && !file) || (inputMode === 'text' && !textInput.trim())}
+                    disabled={startBlocked}
                     className={`w-full py-4 rounded-xl font-bold text-white shadow-lg flex items-center justify-center gap-2 transition-all transform hover:-translate-y-0.5
-                      ${(inputMode === 'file' && !file) || (inputMode === 'text' && !textInput.trim())
+                      ${startBlocked
                         ? 'bg-gray-300 cursor-not-allowed shadow-none'
                         : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 hover:shadow-blue-200'}
                     `}
