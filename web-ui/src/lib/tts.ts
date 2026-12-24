@@ -58,10 +58,10 @@ export class TtsClient {
      * (and non-1.0 speeds disable server-side batching), so playback speed is
      * applied afterwards with ffmpeg in AudioProcessor.
      */
-    async generateAudio(text: string, voice: string, signal?: AbortSignal): Promise<Buffer> {
+    async generateAudio(text: string, voice: string, signal?: AbortSignal, instruct?: string): Promise<Buffer> {
         for (let attempt = 0; ; attempt++) {
             try {
-                return await this.request(text, voice, signal);
+                return await this.request(text, voice, signal, instruct);
             } catch (error) {
                 if (signal?.aborted || !isRetryable(error) || attempt >= this.retryDelays.length) {
                     console.error('Error generating audio from TTS server:', error);
@@ -72,7 +72,7 @@ export class TtsClient {
         }
     }
 
-    private async request(text: string, voice: string, signal?: AbortSignal): Promise<Buffer> {
+    private async request(text: string, voice: string, signal?: AbortSignal, instruct?: string): Promise<Buffer> {
         const response = await axios.post(
             `${this.baseUrl}/audio/speech`,
             {
@@ -82,6 +82,7 @@ export class TtsClient {
                 lang_code: 'english',
                 response_format: 'mp3',
                 max_tokens: MAX_AUDIO_TOKENS,
+                ...(instruct ? { instruct } : {}),
             },
             {
                 responseType: 'arraybuffer',
