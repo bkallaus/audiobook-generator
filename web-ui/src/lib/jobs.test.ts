@@ -119,6 +119,12 @@ describe('jobs', () => {
         expect(names.filter(n => n.startsWith('Same')).length).toBe(2);
     });
 
+    it('strips leading dots so the finished file can be downloaded', async () => {
+        const started = jobs.startJob({ ...settings, filename: '...And Ladies of the Club', chapters });
+        await jobs.waitForJob(started.id);
+        expect(jobs.getJob(started.id)!.downloadUrl).toBe('/api/downloads/And%20Ladies%20of%20the%20Club.mp3');
+    });
+
     it('fails, then resumes requesting only the missing chunks', async () => {
         failOn = ['A2'];
         delays = { A2: 200 };

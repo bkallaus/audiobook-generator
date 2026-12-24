@@ -115,10 +115,8 @@ const uniqueName = (dir: string, name: string) => {
     return candidate;
 };
 
-const safeName = (filename: string) => {
-    const cleaned = filename.replace(/[\\/\0]/g, '_').trim();
-    return /^\.*$/.test(cleaned) ? 'audiobook' : cleaned;
-};
+const safeName = (filename: string) =>
+    filename.replace(/[\\/\0]/g, '_').replace(/^[\s.]+/, '').trim() || 'audiobook';
 
 const isCancelled = (controller: AbortController) =>
     controller.signal.aborted && controller.signal.reason instanceof JobCancelledError;
