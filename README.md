@@ -14,6 +14,7 @@ A local, privacy-focused web application to generate audiobooks from EPUB or Tex
 *   **Narration Styles**: Neutral, Storyteller, Dramatic, Calm or Clear. Voice previews play in the chosen style. The lighter 0.6B model may ignore styles.
 *   **Chapter Selection**: After you choose an EPUB, tick the chapters to narrate. Front and back matter such as the copyright page and contents start unticked; anything not clearly front or back matter stays ticked.
 *   **Custom Narrators** (optional, off by default): turn on the "Custom narrator" switch to pick from more ready-made Phonon voices, or describe your own voice and let Breeze TTS 2 design it once and reuse it for the whole book.
+*   **Full Cast** (optional, off by default): turn on the "Full cast" switch to give each character their own voice. The local `gemma4:12b` model finds who is speaking, you approve the cast and its voices, and only then is audio generated. Run `ollama pull gemma4:12b` and `ollama pull phonon` once. Lines without "he said" or "she said" are sometimes given to the wrong character.
 *   **Speed Control**: Adjust the playback speed (0.5x to 2.0x), applied pitch-preserving with ffmpeg.
 *   **Background Jobs**: Generation runs on the server and is saved to disk. Closing or reloading the tab does not stop it; the page reconnects to the running job and shows its progress.
 *   **Resume**: If a chunk fails or the server is restarted, press Resume. Finished chunks are kept and only the missing ones are generated.
@@ -34,6 +35,16 @@ Environment variables for the web UI:
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server used for Phonon voices and speaker detection |
 | `CAST_MODEL` | `gemma4:12b` | Ollama model used to detect speakers |
 | `BREEZE_MODEL` | `mlx-community/Breeze-TTS-2-mlx-8bit` | Breeze model used on the TTS server |
+
+## Full Cast
+
+The "Full cast" switch is off by default and works with either narrator setting. With it off, nothing below is needed.
+
+*   The model set by `CAST_MODEL` (`gemma4:12b`) reads the book through Ollama and decides who speaks each quotation. This can take a while for a long book. Progress is saved, so a restart picks up where it stopped.
+*   You then review the cast: each character gets a suggested Phonon voice that you can change, play, or replace with a voice created from the character's description. Characters with fewer than 4 lines are read by the narrator.
+*   No audio is generated until you press "Generate with this cast". A voice never changes within a book, including after a restart.
+*   Each part of a full-cast book is level-matched and followed by 0.3 seconds of silence so replies do not run into each other.
+*   Untagged lines (without "he said" or "she said") are sometimes given to the wrong character.
 
 ## Prerequisites
 

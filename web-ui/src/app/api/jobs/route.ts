@@ -19,6 +19,7 @@ export async function POST(req: NextRequest) {
     const style = (form.get('style') as string | null) || DEFAULT_STYLE;
     const speed = Number((form.get('speed') as string | null) || '1.0');
     const format = (form.get('format') as string | null) || 'm4b';
+    const fullCast = form.get('fullCast') === 'true';
 
     if (!isKnownVoice(voice)) {
         return NextResponse.json({ error: `Unknown voice: ${voice}` }, { status: 400 });
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
     }
 
     try {
-        const job = startJob({ voice, style, speed, format, filename: parsed.filename, title: parsed.title, author: parsed.author, cover: parsed.cover, chapters });
+        const job = startJob({ voice, style, speed, format, filename: parsed.filename, title: parsed.title, author: parsed.author, cover: parsed.cover, chapters, ...(fullCast ? { fullCast } : {}) });
         return NextResponse.json(job, { status: 201 });
     } catch (error) {
         if (error instanceof JobBusyError) {

@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import http from 'http';
 import { AddressInfo } from 'net';
@@ -91,6 +91,27 @@ describe('toMp3', () => {
         expect(mp3.includes(Buffer.from('Info'))).toBe(false);
     });
 
+    it('evens out the volume and adds 0.3 seconds of silence for full cast, still without a Xing header', async () => {
+        const quiet = path.join(root, 'quiet.wav');
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-af', 'volume=0.02', '-ar', '24000', '-ac', '1', quiet]);
+        const input = fs.readFileSync(quiet);
+        const plain = await speech.toMp3(input);
+        const polished = await speech.toMp3(input, undefined, { fullCast: true });
+        const plainFile = path.join(root, 'plain.mp3');
+        const polishedFile = path.join(root, 'polished.mp3');
+        fs.writeFileSync(plainFile, plain);
+        fs.writeFileSync(polishedFile, polished);
+        const gain = (file: string) => {
+            const log = spawnSync('ffmpeg', ['-i', file, '-af', 'volumedetect', '-f', 'null', '-']).stderr.toString();
+            return Number(/mean_volume: (-?[\d.]+) dB/.exec(log)![1]);
+        };
+        expect(Number(probe(polishedFile).format.duration) - Number(probe(plainFile).format.duration)).toBeGreaterThan(0.27);
+        expect(Number(probe(polishedFile).format.duration) - Number(probe(plainFile).format.duration)).toBeLessThan(0.33);
+        expect(gain(polishedFile)).toBeGreaterThan(gain(plainFile) + 10);
+        expect(polished.includes(Buffer.from('Xing'))).toBe(false);
+        expect(polished.includes(Buffer.from('Info'))).toBe(false);
+    });
+
     it('rejects input ffmpeg cannot decode', async () => {
         await expect(speech.toMp3(Buffer.from('not audio'))).rejects.toThrow();
     });
@@ -131,6 +152,40 @@ describe('synthesize', () => {
     });
 });
 
+describe('synthesize for full cast', () => {
+    const slow = () => {
+        const file = path.join(root, 'twenty.wav');
+        if (!fs.existsSync(file)) {
+            execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', '-ar', '24000', '-ac', '1', file]);
+        }
+        return fs.readFileSync(file);
+    };
+    const text = 'word '.repeat(20).trim().padEnd(101, 'x');
+
+    it('checks the audio before the pause and loudness step', async () => {
+        replies = [slow()];
+        const mp3 = await speech.synthesize(text, { engine: 'phonon', voice: 'phonon:Zoey' }, undefined, { fullCast: true });
+        expect(requests).toHaveLength(1);
+        const file = path.join(root, 'checked.mp3');
+        fs.writeFileSync(file, mp3);
+        expect(Number(probe(file).format.duration)).toBeGreaterThan(20.3);
+    });
+
+    it('still redoes broken audio', async () => {
+        replies = [gapped];
+        await speech.synthesize('Hello there.', { engine: 'phonon', voice: 'phonon:Zoey' }, undefined, { fullCast: true });
+        expect(requests).toHaveLength(2);
+    });
+
+    it('applies the same step to engines that already return MP3', async () => {
+        replies = [wav];
+        const mp3 = await speech.synthesize('Hello.', { engine: 'qwen', voice: 'aiden' }, undefined, { fullCast: true });
+        const file = path.join(root, 'qwen.mp3');
+        fs.writeFileSync(file, mp3);
+        expect(Number(probe(file).format.duration)).toBeGreaterThan(2.2);
+    });
+});
+
 describe('synthesize quality check', () => {
     const spec = { engine: 'breeze' as const, refAudio: '/tmp/ref.mp3', refText: 'Ref.' };
 
@@ -165,6 +220,22 @@ describe('synthesize quality check', () => {
 });
 
 describe('synthesizePhonon', () => {
+    it.each(['said Tobias.', 'laughed Mara.', 'began the old man.', 'says Pip.', 'shouted Rourke.', 'growled the dog.'])(
+        'adds a leading comma so Phonon pronounces "%s" clearly',
+        async text => {
+            await speech.synthesizePhonon(text, 'phonon:Freya');
+            expect(requests[0].body.input).toBe(`, ${text}`);
+        }
+    );
+
+    it.each(['asked Mara.', '“Yes.”', 'Said the tall man, turning.', 'saidiya smiled.', 'The storm said nothing.'])(
+        'leaves "%s" alone',
+        async text => {
+            await speech.synthesizePhonon(text, 'phonon:Freya');
+            expect(requests[0].body.input).toBe(text);
+        }
+    );
+
     it('retries a 500 then succeeds', async () => {
         statuses = [500, 200];
         await speech.synthesizePhonon('Hi.', 'phonon:Zoey', undefined, [1, 1]);

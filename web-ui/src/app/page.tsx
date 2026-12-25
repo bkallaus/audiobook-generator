@@ -6,6 +6,7 @@ import { Upload, Play, Loader2, FileAudio, FileText, CheckCircle, Clock, Minus, 
 import { VoicePicker } from '@/components/VoicePicker';
 import { StylePicker } from '@/components/StylePicker';
 import { NarratorPicker } from '@/components/NarratorPicker';
+import { CastReview } from '@/components/CastReview';
 import { Toggle } from '@/components/Toggle';
 import { ChapterPicker } from '@/components/ChapterPicker';
 import type { ChapterSummary } from '@/lib/chapterSelection';
@@ -17,6 +18,7 @@ import type { JobView } from '@/lib/jobs';
 
 const NARRATOR_ENABLED_KEY = 'narrator:enabled';
 const NARRATOR_VOICE_KEY = 'narrator:voice';
+const FULL_CAST_KEY = 'cast:enabled';
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
 const isNarrator = (value: unknown): value is string | null => value === null || typeof value === 'string';
 
@@ -33,6 +35,7 @@ export default function Home() {
   const [customNarrator, setCustomNarrator] = useState(false);
   const [narratorOpened, setNarratorOpened] = useState(false);
   const [narrator, setNarrator] = useState<string | null>(null);
+  const [fullCast, setFullCast] = useState(false);
   const [speed, setSpeed] = useState(1.0);
   const [job, setJob] = useState<JobView | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -56,6 +59,7 @@ export default function Home() {
       setCustomNarrator(enabled);
       setNarratorOpened(enabled);
       setNarrator(loadSetting(NARRATOR_VOICE_KEY, null, isNarrator));
+      setFullCast(loadSetting(FULL_CAST_KEY, false, isBoolean));
     });
     return () => {
       cancelled = true;
@@ -68,12 +72,18 @@ export default function Home() {
     saveSetting(NARRATOR_ENABLED_KEY, enabled);
   };
 
+  const handleFullCastSwitch = (enabled: boolean) => {
+    setFullCast(enabled);
+    saveSetting(FULL_CAST_KEY, enabled);
+  };
+
   const handleNarratorSelect = useCallback((id: string | null) => {
     setNarrator(id);
     saveSetting(NARRATOR_VOICE_KEY, id);
   }, []);
 
   const loading = submitting || job?.status === 'running';
+  const reviewing = job?.status === 'review' && !!job.cast && !!job.narrator;
   const jobError = job?.status === 'failed'
     ? job.error ?? 'Generation failed.'
     : job?.status === 'interrupted'
@@ -107,6 +117,8 @@ export default function Home() {
         notify('Audiobook Generation Complete', 'Your audiobook is ready for download.');
       } else if (next.status === 'failed') {
         notify('Audiobook Generation Failed', next.error || 'An error occurred during generation.');
+      } else if (next.status === 'review') {
+        notify('Cast ready', 'Review the voices before the audio is generated.');
       }
     }
   }, []);
@@ -219,6 +231,7 @@ export default function Home() {
     formData.append('style', customNarrator ? DEFAULT_STYLE : style);
     formData.append('speed', speed.toString());
     formData.append('format', format);
+    if (fullCast) formData.append('fullCast', 'true');
 
     try {
       const response = await fetch('/api/jobs', { method: 'POST', body: formData });
@@ -242,6 +255,28 @@ export default function Home() {
       const data = await response.json();
       if (response.status === 404) applyJob(null, false);
       if (!response.ok) throw new Error(data.error || 'Could not resume generation');
+      applyJob(data, false);
+    } catch (err: unknown) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : 'An error occurred');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleApproveCast = async (voices: Record<string, string>) => {
+    if (!job) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/jobs/${job.id}/cast`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voices }),
+      });
+      const data = await response.json();
+      if (response.status === 404) applyJob(null, false);
+      if (!response.ok) throw new Error(data.error || 'Could not start generation');
       applyJob(data, false);
     } catch (err: unknown) {
       console.error(err);
@@ -285,7 +320,21 @@ export default function Home() {
               </h2>
             </div>
 
-            <div className="p-4 sm:p-8 space-y-6">
+            {job && reviewing && job.cast && job.narrator && (
+              <div className="p-4 sm:p-8">
+                <CastReview
+                  key={job.id}
+                  cast={job.cast}
+                  narrator={job.narrator}
+                  submitting={submitting}
+                  onApprove={handleApproveCast}
+                  onCancel={handleStop}
+                />
+                {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
+              </div>
+            )}
+
+            <div hidden={reviewing} className="p-4 sm:p-8 space-y-6">
               {/* Input Mode Switch */}
               <div className="flex p-1 bg-gray-100 rounded-lg mb-6">
                 <button
@@ -381,6 +430,13 @@ export default function Home() {
                 description="Choose from more voices, or describe your own."
                 checked={customNarrator}
                 onChange={handleNarratorSwitch}
+              />
+
+              <Toggle
+                label="Full cast"
+                description="Give each character their own voice. You approve the cast first."
+                checked={fullCast}
+                onChange={handleFullCastSwitch}
               />
 
               {/* Options Grid */}
