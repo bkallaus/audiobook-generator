@@ -1,13 +1,15 @@
+import fs from 'fs';
 import { NextRequest, NextResponse } from 'next/server';
-import { TtsClient } from '@/lib/tts';
-import { isValidVoice } from '@/lib/voices';
+import { isKnownVoice, voiceReferencePath } from '@/lib/customVoices';
+import { synthesize } from '@/lib/speech';
 import { DEFAULT_STYLE, isValidStyle, styleInstruct } from '@/lib/styles';
+import { styleAllowed, toVoiceSpec, voiceEngine } from '@/lib/voiceSpec';
 
 export async function GET(req: NextRequest) {
     const searchParams = req.nextUrl.searchParams;
     const voice = searchParams.get('voice');
 
-    if (!isValidVoice(voice)) {
+    if (!voice || !isKnownVoice(voice)) {
         return NextResponse.json({ error: 'Invalid or missing voice parameter' }, { status: 400 });
     }
 
@@ -15,12 +17,19 @@ export async function GET(req: NextRequest) {
     if (!isValidStyle(style)) {
         return NextResponse.json({ error: 'Invalid style parameter' }, { status: 400 });
     }
+    if (!styleAllowed(voice, style)) {
+        return NextResponse.json({ error: 'Narration styles are only available for the built-in voices' }, { status: 400 });
+    }
 
     try {
-        const tts = new TtsClient();
-        // Short sample text
-        const text = "Hello, this is a sample of my voice.";
-        const audioBuffer = await tts.generateAudio(text, voice, undefined, styleInstruct(style));
+        let audioBuffer: Buffer;
+        if (voiceEngine(voice) === 'breeze') {
+            audioBuffer = fs.readFileSync(voiceReferencePath(voice)!);
+        } else {
+            // Short sample text
+            const text = "Hello, this is a sample of my voice.";
+            audioBuffer = await synthesize(text, toVoiceSpec(voice, { instruct: styleInstruct(style) }));
+        }
 
         return new NextResponse(new Blob([new Uint8Array(audioBuffer)]), {
             headers: {

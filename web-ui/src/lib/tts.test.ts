@@ -99,6 +99,7 @@ describe('TtsClient Breeze requests', () => {
         expect(bodies[0]).toEqual({
             model: 'mlx-community/Breeze-TTS-2-mlx-8bit',
             input: 'Hello there.',
+            max_tokens: 4096,
             instruct: 'A warm voice.',
             seed: 42,
         });
@@ -109,6 +110,7 @@ describe('TtsClient Breeze requests', () => {
         expect(bodies[0]).toEqual({
             model: 'mlx-community/Breeze-TTS-2-mlx-8bit',
             input: 'Hello there.',
+            max_tokens: 4096,
             ref_audio: '/tmp/ref.mp3',
             ref_text: 'Reference text.',
         });

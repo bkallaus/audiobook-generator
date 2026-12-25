@@ -7,7 +7,9 @@ import type { BookCover } from '@/lib/epub';
 import { chunkText } from '@/lib/chunks';
 import { downloadsDir, downloadUrl, jobsDir } from '@/lib/paths';
 import { DEFAULT_STYLE, styleInstruct } from '@/lib/styles';
-import { TtsClient } from '@/lib/tts';
+import { synthesize } from '@/lib/speech';
+import { REFERENCE_TEXT, voiceReferencePath } from '@/lib/customVoices';
+import { customVoiceUuid, toVoiceSpec } from '@/lib/voiceSpec';
 
 export type JobStatus = 'running' | 'interrupted' | 'failed' | 'done';
 export interface JobSettings { voice: string; style: string; speed: number; format: 'm4b' | 'mp3' }
@@ -40,6 +42,8 @@ const registry = () => {
 const isUuid = (id: string) => UUID.test(id);
 const jobDir = (id: string) => path.join(jobsDir(), id);
 const chunkPath = (id: string, index: number) => path.join(jobDir(id), 'chunks', `${String(index).padStart(5, '0')}.mp3`);
+
+const voiceCopyPath = (id: string, uuid: string) => path.join(jobDir(id), 'voices', `${uuid}.mp3`);
 
 const writeJson = (file: string, value: unknown) => {
     const temp = `${file}.tmp`;
@@ -140,15 +144,20 @@ async function run(job: Job, input: StoredInput, done: Set<number>, controller: 
 
     try {
         fs.mkdirSync(path.join(jobDir(job.id), 'chunks'), { recursive: true });
-        const tts = new TtsClient();
         const instruct = styleInstruct(input.style ?? DEFAULT_STYLE);
+        const customUuid = customVoiceUuid(input.voice);
+        const spec = toVoiceSpec(input.voice, {
+            instruct,
+            refAudio: customUuid ? path.resolve(voiceCopyPath(job.id, customUuid)) : undefined,
+            refText: REFERENCE_TEXT,
+        });
         const limit = pLimit(CONCURRENCY);
 
         const tasks = input.chunks.map((chunk, index) =>
             limit(async () => {
                 if (signal.aborted || done.has(index)) return;
                 try {
-                    const audio = await tts.generateAudio(chunk.text, input.voice, signal, instruct);
+                    const audio = await synthesize(chunk.text, spec, signal);
                     if (signal.aborted) return;
                     await writeChunk(job.id, index, audio);
                     job.completedChunks++;
@@ -201,6 +210,7 @@ async function run(job: Job, input: StoredInput, done: Set<number>, controller: 
         saveJob(job);
         fs.rmSync(path.join(jobDir(job.id), 'chunks'), { recursive: true, force: true });
         fs.rmSync(path.join(jobDir(job.id), 'input.json'), { force: true });
+        fs.rmSync(path.join(jobDir(job.id), 'voices'), { recursive: true, force: true });
     } catch (error) {
         if (isCancelled(controller)) return;
         console.error('Job failed:', error);
@@ -225,6 +235,10 @@ export function startJob(input: JobInput): JobView {
     if (registry().size > 0) throw new JobBusyError('A job is already running');
     const chunks = buildChunks(input.chapters);
     if (chunks.length === 0) throw new Error('No readable text found');
+
+    const customUuid = customVoiceUuid(input.voice);
+    const reference = customUuid ? voiceReferencePath(input.voice) : null;
+    if (customUuid && !reference) throw new Error('Unknown voice');
 
     fs.mkdirSync(jobsDir(), { recursive: true });
     for (const entry of fs.readdirSync(jobsDir())) {
@@ -253,6 +267,10 @@ export function startJob(input: JobInput): JobView {
     };
 
     fs.mkdirSync(path.join(jobDir(id), 'chunks'), { recursive: true });
+    if (customUuid && reference) {
+        fs.mkdirSync(path.join(jobDir(id), 'voices'), { recursive: true });
+        fs.copyFileSync(reference, voiceCopyPath(id, customUuid));
+    }
     if (input.cover && coverFile) fs.writeFileSync(path.join(jobDir(id), coverFile), input.cover.data);
     writeJson(path.join(jobDir(id), 'input.json'), stored);
     saveJob(job);

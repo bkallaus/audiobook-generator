@@ -9,11 +9,16 @@ import type * as JobsModule from './jobs';
 import { styleInstruct } from './styles';
 
 let jobs: typeof JobsModule;
+let voices: typeof import('./customVoices');
 let server: http.Server;
+let ollama: http.Server;
+let wav: Buffer;
+let ollamaBodies: Record<string, unknown>[];
+let payloads: Record<string, unknown>[];
 let root: string;
 let mp3: Buffer;
 let png: Buffer;
-const previous = { dataDir: process.env.DATA_DIR, ttsUrl: process.env.TTS_BASE_URL };
+const previous = { dataDir: process.env.DATA_DIR, ttsUrl: process.env.TTS_BASE_URL, ollamaUrl: process.env.OLLAMA_BASE_URL };
 
 let requested: string[];
 let instructs: (string | undefined)[];
@@ -55,6 +60,23 @@ beforeAll(async () => {
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=64x64', '-frames:v', '1', image]);
     png = fs.readFileSync(image);
 
+    const wavFile = path.join(root, 'sample.wav');
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=0.4', '-ar', '24000', '-ac', '1', wavFile]);
+    wav = fs.readFileSync(wavFile);
+    wav.writeUInt32LE(0xffffffff, 4);
+    wav.writeUInt32LE(0xffffffff, wav.indexOf('data') + 4);
+    ollama = http.createServer((req, res) => {
+        const body: Buffer[] = [];
+        req.on('data', c => body.push(c));
+        req.on('end', () => {
+            ollamaBodies.push(JSON.parse(Buffer.concat(body).toString()));
+            res.setHeader('Content-Type', 'audio/wav');
+            res.end(wav);
+        });
+    });
+    await new Promise<void>(resolve => ollama.listen(0, '127.0.0.1', resolve));
+    process.env.OLLAMA_BASE_URL = `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`;
+
     server = http.createServer((req, res) => {
         const body: Buffer[] = [];
         req.on('data', c => body.push(c));
@@ -62,6 +84,7 @@ beforeAll(async () => {
             const payload = JSON.parse(Buffer.concat(body).toString());
             const text: string = payload.input;
             instructs.push(payload.instruct);
+            payloads.push(payload);
             const label = text.split(' ')[0];
             requested.push(label);
             if (gate) await gate;
@@ -80,11 +103,13 @@ beforeAll(async () => {
     process.env.TTS_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
     process.env.DATA_DIR = path.join(root, 'data');
     jobs = await import('./jobs');
+    voices = await import('./customVoices');
 });
 
 afterAll(async () => {
     await new Promise<void>(resolve => server.close(() => resolve()));
-    for (const [key, value] of [['DATA_DIR', previous.dataDir], ['TTS_BASE_URL', previous.ttsUrl]] as const) {
+    await new Promise<void>(resolve => ollama.close(() => resolve()));
+    for (const [key, value] of [['DATA_DIR', previous.dataDir], ['TTS_BASE_URL', previous.ttsUrl], ['OLLAMA_BASE_URL', previous.ollamaUrl]] as const) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
     }
@@ -94,6 +119,8 @@ afterAll(async () => {
 beforeEach(() => {
     requested = [];
     instructs = [];
+    payloads = [];
+    ollamaBodies = [];
     failOn = [];
     delays = {};
     gate = null;
@@ -267,6 +294,105 @@ describe('jobs', () => {
         await jobs.waitForJob(started.id);
         expect(jobs.getJob(started.id)!.status).toBe('done');
         expect(instructs).toEqual([undefined]);
+    });
+
+    it('keeps a Qwen3 job on its own voice when it is resumed', async () => {
+        failOn = ['A2'];
+        delays = { A2: 200 };
+        const started = jobs.startJob({ ...settings, voice: 'ryan', filename: 'Qwen', title: 'Qwen', chapters });
+        await jobs.waitForJob(started.id);
+        expect(payloads.every(p => p.voice === 'ryan' && p.response_format === 'mp3' && !('ref_audio' in p))).toBe(true);
+
+        failOn = [];
+        payloads = [];
+        jobs.resumeJob(started.id);
+        await jobs.waitForJob(started.id);
+        expect(payloads).toHaveLength(1);
+        expect(payloads[0]).toMatchObject({ voice: 'ryan', input: expect.stringMatching(/^A2 /) });
+        expect(jobs.getJob(started.id)!.status).toBe('done');
+    });
+
+    it('runs a Phonon job end to end with chapters and without touching the TTS server', async () => {
+        const started = jobs.startJob({ ...settings, voice: 'phonon:Freya', filename: 'Phonon', title: 'Phonon', chapters });
+        await jobs.waitForJob(started.id);
+
+        expect(jobs.getJob(started.id)!.status).toBe('done');
+        expect(requested).toEqual([]);
+        expect(ollamaBodies).toHaveLength(3);
+        for (const body of ollamaBodies) {
+            expect(body).toMatchObject({ model: 'phonon', voice: 'Freya', response_format: 'wav' });
+        }
+        const output = path.join(root, 'data', 'downloads', 'Phonon.mp3');
+        expect(chapterTitles(output)).toEqual(['Alpha', 'Beta']);
+        const total = Number(JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', output]).toString()).format.duration);
+        const marks = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_chapters', output]).toString()).chapters;
+        expect(Math.abs(Number(marks[marks.length - 1].end_time) - total)).toBeLessThan(0.05);
+    });
+
+    it('ignores a style for a Phonon job', async () => {
+        const started = jobs.startJob({ ...settings, voice: 'phonon:Zoey', style: 'dramatic', filename: 'PhononStyle', title: 'PhononStyle', chapters });
+        await jobs.waitForJob(started.id);
+        expect(jobs.getJob(started.id)!.status).toBe('done');
+        expect(ollamaBodies).toHaveLength(3);
+        for (const body of ollamaBodies) expect(Object.keys(body).sort()).toEqual(['input', 'model', 'response_format', 'voice']);
+    });
+
+    it('sends a copy of the custom voice clip and the exact text for every chunk', async () => {
+        const voice = await voices.createVoice('Narrator', 'A warm, unhurried older man with a slight rasp.');
+        payloads = [];
+        const uuid = voice.id.slice('custom:'.length);
+        const started = jobs.startJob({ ...settings, voice: voice.id, filename: 'Custom', title: 'Custom', chapters });
+        const copy = path.join(jobFolder(started.id), 'voices', `${uuid}.mp3`);
+        expect(fs.readFileSync(copy).equals(fs.readFileSync(voices.voiceReferencePath(voice.id)!))).toBe(true);
+        await jobs.waitForJob(started.id);
+
+        expect(jobs.getJob(started.id)!.status).toBe('done');
+        expect(payloads).toHaveLength(3);
+        for (const payload of payloads) {
+            expect(payload).toMatchObject({ ref_audio: path.resolve(copy), ref_text: voices.REFERENCE_TEXT });
+            expect(payload).not.toHaveProperty('voice');
+            expect(payload).not.toHaveProperty('instruct');
+        }
+        expect(payloads.map(p => (p.input as string).split(' ')[0]).sort()).toEqual(['A1', 'A2', 'B1']);
+        expect(chapterTitles(path.join(root, 'data', 'downloads', 'Custom.mp3'))).toEqual(['Alpha', 'Beta']);
+        expect(fs.existsSync(path.join(jobFolder(started.id), 'voices'))).toBe(false);
+    });
+
+    it('resumes with the same voice clip after the saved voice is deleted', async () => {
+        const voice = await voices.createVoice('Doomed', 'A warm, unhurried older man with a slight rasp.');
+        const uuid = voice.id.slice('custom:'.length);
+        failOn = ['A2'];
+        delays = { A2: 200 };
+        const started = jobs.startJob({ ...settings, voice: voice.id, filename: 'Orphan', title: 'Orphan', chapters });
+        await jobs.waitForJob(started.id);
+        expect(jobs.getJob(started.id)!.status).toBe('failed');
+
+        expect(voices.deleteVoice(voice.id)).toBe(true);
+        failOn = [];
+        payloads = [];
+        jobs.resumeJob(started.id);
+        await jobs.waitForJob(started.id);
+
+        expect(jobs.getJob(started.id)!.status).toBe('done');
+        expect(payloads).toHaveLength(1);
+        expect(payloads[0].ref_audio).toBe(path.resolve(jobFolder(started.id), 'voices', `${uuid}.mp3`));
+        expect(payloads[0].ref_text).toBe(voices.REFERENCE_TEXT);
+        expect(chapterTitles(path.join(root, 'data', 'downloads', 'Orphan.mp3'))).toEqual(['Alpha', 'Beta']);
+    });
+
+    it('refuses to start a job for a voice that does not exist', async () => {
+        const missing = 'custom:00000000-0000-4000-8000-000000000000';
+        expect(() => jobs.startJob({ ...settings, voice: missing, filename: 'Gone', title: 'Gone', chapters })).toThrow('Unknown voice');
+        expect(globalJobs()?.size ?? 0).toBe(0);
+    });
+
+    it('keeps older job folders when a job is refused', async () => {
+        failOn = ['B1'];
+        const old = jobs.startJob({ ...settings, filename: 'Older', title: 'Older', chapters });
+        await jobs.waitForJob(old.id);
+        failOn = [];
+        expect(() => jobs.startJob({ ...settings, voice: 'custom:00000000-0000-4000-8000-000000000000', filename: 'Nope', title: 'Nope', chapters })).toThrow();
+        expect(fs.existsSync(jobFolder(old.id))).toBe(true);
     });
 
     it('reports a running job missing from memory as interrupted', async () => {

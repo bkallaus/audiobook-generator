@@ -98,11 +98,11 @@ export class TtsClient {
     }
 
     async designVoice(text: string, description: string, seed: number, signal?: AbortSignal): Promise<Buffer> {
-        return this.send({ model: breezeModel(), input: text, instruct: description, seed }, signal);
+        return this.send({ model: breezeModel(), input: text, instruct: description, seed, max_tokens: MAX_AUDIO_TOKENS }, signal);
     }
 
     async cloneVoice(text: string, refAudio: string, refText: string, signal?: AbortSignal): Promise<Buffer> {
-        return this.send({ model: breezeModel(), input: text, ref_audio: refAudio, ref_text: refText }, signal);
+        return this.send({ model: breezeModel(), input: text, ref_audio: refAudio, ref_text: refText, max_tokens: MAX_AUDIO_TOKENS }, signal);
     }
 
     private send(body: Record<string, unknown>, signal?: AbortSignal): Promise<Buffer> {

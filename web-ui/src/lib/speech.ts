@@ -74,7 +74,48 @@ export async function synthesizePhonon(
     return toMp3(wav, signal);
 }
 
-export function synthesize(text: string, spec: VoiceSpec, signal?: AbortSignal): Promise<Buffer> {
+const MAX_ATTEMPTS = 6;
+const MAX_SILENCE_SECONDS = 5;
+const MIN_CHARS_PER_SECOND = 5;
+const PACE_CHECK_MIN_CHARS = 100;
+
+function inspectAudio(audio: Buffer, signal?: AbortSignal): Promise<{ seconds: number; longestSilence: number }> {
+    return new Promise((resolve, reject) => {
+        const child = spawn('ffmpeg', ['-nostdin', '-i', 'pipe:0', '-af', 'silencedetect=n=-40dB:d=1', '-f', 'null', '-'], { signal });
+        const err: Buffer[] = [];
+        child.stderr.on('data', chunk => err.push(chunk));
+        child.stdin.on('error', () => {});
+        child.on('error', error => reject(signal?.aborted ? signal.reason : error));
+        child.on('close', code => {
+            const log = Buffer.concat(err).toString();
+            if (code !== 0) {
+                reject(new Error('The voice model returned audio that could not be read'));
+                return;
+            }
+            const [hours, minutes, seconds] = [...log.matchAll(/time=(\d+):(\d+):([\d.]+)/g)].at(-1)?.slice(1).map(Number) ?? [0, 0, 0];
+            const silences = [...log.matchAll(/silence_duration: ([\d.]+)/g)].map(match => Number(match[1]));
+            resolve({ seconds: hours * 3600 + minutes * 60 + seconds, longestSilence: Math.max(0, ...silences) });
+        });
+        child.stdin.end(audio);
+    });
+}
+
+async function soundsBroken(text: string, audio: Buffer, signal?: AbortSignal): Promise<boolean> {
+    const { seconds, longestSilence } = await inspectAudio(audio, signal);
+    const tooSlow = text.length >= PACE_CHECK_MIN_CHARS && text.length / seconds < MIN_CHARS_PER_SECOND;
+    return longestSilence >= MAX_SILENCE_SECONDS || tooSlow;
+}
+
+export async function synthesize(text: string, spec: VoiceSpec, signal?: AbortSignal): Promise<Buffer> {
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        const audio = await generate(text, spec, signal);
+        if (!(await soundsBroken(text, audio, signal))) return audio;
+        console.warn(`Redoing a section with broken audio (attempt ${attempt} of ${MAX_ATTEMPTS}, ${spec.engine})`);
+    }
+    throw new Error('The voice model kept producing broken audio for one section. Press Resume to try it again.');
+}
+
+function generate(text: string, spec: VoiceSpec, signal?: AbortSignal): Promise<Buffer> {
     switch (spec.engine) {
         case 'qwen':
             return new TtsClient().generateAudio(text, spec.voice, signal, spec.instruct);

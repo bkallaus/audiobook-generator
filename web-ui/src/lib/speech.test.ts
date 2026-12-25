@@ -16,6 +16,8 @@ let root: string;
 let statuses: number[];
 let requests: { url: string; body: Record<string, unknown> }[];
 let hold: boolean;
+let gapped: Buffer;
+let replies: Buffer[];
 const previous = { ollama: process.env.OLLAMA_BASE_URL, tts: process.env.TTS_BASE_URL };
 
 const probe = (file: string) =>
@@ -26,6 +28,9 @@ beforeAll(async () => {
     const file = path.join(root, 'tone.wav');
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-ar', '24000', '-ac', '1', file]);
     wav = fs.readFileSync(file);
+    const gap = path.join(root, 'gap.wav');
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=8', '-af', "volume=0:enable='between(t,1,7)'", '-ar', '24000', '-ac', '1', gap]);
+    gapped = fs.readFileSync(gap);
     bogusWav = Buffer.from(wav);
     bogusWav.writeUInt32LE(0xffffffff, 4);
     bogusWav.writeUInt32LE(0xffffffff, wav.indexOf('data') + 4);
@@ -40,7 +45,7 @@ beforeAll(async () => {
             if (hold) return;
             const status = statuses[requests.length - 1] ?? 200;
             res.statusCode = status;
-            res.end(status === 200 ? bogusWav : 'nope');
+            res.end(status === 200 ? replies.shift() ?? bogusWav : 'nope');
         });
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -54,6 +59,7 @@ beforeEach(() => {
     statuses = [];
     requests = [];
     hold = false;
+    replies = [];
     process.env.OLLAMA_BASE_URL = url;
 });
 
@@ -120,7 +126,41 @@ describe('synthesize', () => {
             input: 'Hello.',
             ref_audio: '/tmp/ref.mp3',
             ref_text: 'Ref text.',
+            max_tokens: 4096,
         });
+    });
+});
+
+describe('synthesize quality check', () => {
+    const spec = { engine: 'breeze' as const, refAudio: '/tmp/ref.mp3', refText: 'Ref.' };
+
+    it('redoes a section with a long silence, with the same voice', async () => {
+        replies = [gapped, gapped];
+        await speech.synthesize('Hello there.', spec);
+        expect(requests).toHaveLength(3);
+        expect(requests[2].body).toEqual(requests[0].body);
+    });
+
+    it('redoes a section read impossibly slowly', async () => {
+        const slow = path.join(root, 'slow.wav');
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=30', '-ar', '24000', '-ac', '1', slow]);
+        replies = [fs.readFileSync(slow)];
+        await speech.synthesize('word '.repeat(24).trim(), spec);
+        expect(requests).toHaveLength(2);
+    });
+
+    it('gives up with a clear message instead of keeping bad audio', async () => {
+        replies = Array.from({ length: 10 }, () => gapped);
+        await expect(speech.synthesize('Hello there.', spec)).rejects.toThrow('The voice model kept producing broken audio for one section. Press Resume to try it again.');
+        expect(requests).toHaveLength(6);
+    });
+
+    it('checks every engine', async () => {
+        replies = [gapped];
+        await speech.synthesize('Hello there.', { engine: 'phonon', voice: 'phonon:Zoey' });
+        replies = [gapped];
+        await speech.synthesize('Hello there.', { engine: 'qwen', voice: 'aiden' });
+        expect(requests).toHaveLength(4);
     });
 });
 
