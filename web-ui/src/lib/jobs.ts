@@ -4,29 +4,38 @@ import path from 'path';
 import pLimit from 'p-limit';
 import { AudioProcessor, AudioChapter } from '@/lib/audio';
 import type { BookCover } from '@/lib/epub';
+import { castChunks, CastMember, suggestCast } from '@/lib/cast';
 import { chunkText } from '@/lib/chunks';
 import { downloadsDir, downloadUrl, jobsDir } from '@/lib/paths';
 import { DEFAULT_STYLE, styleInstruct } from '@/lib/styles';
+import { detectSpeakers } from '@/lib/speakers';
+import type { Character, Segment } from '@/lib/speakers';
 import { synthesize } from '@/lib/speech';
-import { REFERENCE_TEXT, voiceReferencePath } from '@/lib/customVoices';
+import type { VoiceSpec } from '@/lib/speech';
+import { isKnownVoice, REFERENCE_TEXT, voiceReferencePath } from '@/lib/customVoices';
 import { customVoiceUuid, toVoiceSpec } from '@/lib/voiceSpec';
 
-export type JobStatus = 'running' | 'interrupted' | 'failed' | 'done';
+export type JobStatus = 'running' | 'review' | 'interrupted' | 'failed' | 'done';
 export interface JobSettings { voice: string; style: string; speed: number; format: 'm4b' | 'mp3' }
-export interface JobInput extends JobSettings { filename: string; title: string; author?: string; cover?: BookCover; chapters: { title: string; text: string }[] }
+export interface JobInput extends JobSettings { filename: string; title: string; author?: string; cover?: BookCover; chapters: { title: string; text: string }[]; fullCast?: boolean }
 export interface Job {
     id: string; status: JobStatus; message: string; error?: string; downloadUrl?: string;
     filename: string; totalChunks: number; completedChunks: number;
     totalCharacters: number; processedCharacters: number; resumedCharacters: number;
     createdAt: number; startedAt: number; finishedAt?: number;
 }
-export type JobView = Job & { elapsedSeconds: number };
+export type JobView = Job & { elapsedSeconds: number; cast?: CastMember[]; narrator?: string };
 export class JobBusyError extends Error {}
+export class JobStateError extends Error {}
+export class CastInputError extends Error {}
 
-interface StoredChunk { chapter: number; title: string; text: string }
+export interface StoredChunk { chapter: number; title: string; text: string; voice?: string }
 interface StoredInput extends Omit<JobSettings, 'style'> {
-    style?: string; filename: string; title?: string; author?: string; coverFile?: string; chunks: StoredChunk[];
+    style?: string; filename: string; title?: string; author?: string; coverFile?: string;
+    chunks?: StoredChunk[]; chapters?: { title: string; text: string }[]; fullCast?: boolean;
 }
+type AudioInput = StoredInput & { chunks: StoredChunk[] };
+interface CastFile { characters: Character[]; segments: Segment[] }
 interface ActiveJob { job: Job; controller: AbortController; finished: Promise<void> }
 
 class JobCancelledError extends Error {}
@@ -44,6 +53,8 @@ const jobDir = (id: string) => path.join(jobsDir(), id);
 const chunkPath = (id: string, index: number) => path.join(jobDir(id), 'chunks', `${String(index).padStart(5, '0')}.mp3`);
 
 const voiceCopyPath = (id: string, uuid: string) => path.join(jobDir(id), 'voices', `${uuid}.mp3`);
+const castPath = (id: string) => path.join(jobDir(id), 'cast.json');
+const speakersDir = (id: string) => path.join(jobDir(id), 'speakers');
 
 const writeJson = (file: string, value: unknown) => {
     const temp = `${file}.tmp`;
@@ -61,9 +72,18 @@ const readJson = <T>(file: string): T | null => {
     }
 };
 
+const reviewDetails = (job: Job): Pick<JobView, 'cast' | 'narrator'> => {
+    if (job.status !== 'review') return {};
+    const found = readJson<CastFile>(castPath(job.id));
+    const stored = readJson<StoredInput>(path.join(jobDir(job.id), 'input.json'));
+    if (!found || !stored) return {};
+    return { cast: suggestCast(found.characters, stored.voice), narrator: stored.voice };
+};
+
 const toView = (job: Job): JobView => ({
     ...job,
     elapsedSeconds: Math.max(0, Math.floor(((job.finishedAt ?? Date.now()) - job.startedAt) / 1000)),
+    ...reviewDetails(job),
 });
 
 const loadJob = (id: string): Job | null => {
@@ -137,7 +157,62 @@ const coverPathFor = (id: string, input: StoredInput): string | undefined => {
 const isCancelled = (controller: AbortController) =>
     controller.signal.aborted && controller.signal.reason instanceof JobCancelledError;
 
-async function run(job: Job, input: StoredInput, done: Set<number>, controller: AbortController): Promise<void> {
+const failJob = (job: Job, error: unknown) => {
+    console.error('Job failed:', error);
+    job.status = 'failed';
+    job.error = error instanceof Error ? error.message : String(error);
+    job.message = 'Generation failed.';
+    job.finishedAt = Date.now();
+    saveJob(job);
+};
+
+const copyCustomVoices = (id: string, voiceIds: string[]) => {
+    for (const voice of new Set(voiceIds)) {
+        const uuid = customVoiceUuid(voice);
+        if (!uuid) continue;
+        const target = voiceCopyPath(id, uuid);
+        if (fs.existsSync(target)) continue;
+        const reference = voiceReferencePath(voice);
+        if (!reference) throw new CastInputError(`Unknown voice: ${voice}`);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(reference, target);
+    }
+};
+
+async function detect(job: Job, input: StoredInput, controller: AbortController): Promise<void> {
+    const { signal } = controller;
+    try {
+        fs.mkdirSync(speakersDir(job.id), { recursive: true });
+        const windowFile = (index: number) => path.join(speakersDir(job.id), `${index}.json`);
+        const found = await detectSpeakers(input.chapters ?? [], {
+            signal,
+            onProgress: (finished, total) => {
+                job.completedChunks = finished;
+                job.totalChunks = total;
+                job.message = `Finding who is speaking: ${finished} of ${total}`;
+                saveJob(job);
+            },
+            loadWindow: index => readJson<unknown>(windowFile(index)),
+            saveWindow: (index, reply) => writeJson(windowFile(index), reply),
+        });
+        if (isCancelled(controller)) return;
+
+        writeJson(castPath(job.id), { characters: found.characters, segments: found.segments } satisfies CastFile);
+        job.status = 'review';
+        job.message = 'Review the cast to continue.';
+        job.totalChunks = 0;
+        job.completedChunks = 0;
+        saveJob(job);
+        fs.rmSync(speakersDir(job.id), { recursive: true, force: true });
+    } catch (error) {
+        if (isCancelled(controller)) return;
+        failJob(job, error);
+    } finally {
+        registry().delete(job.id);
+    }
+}
+
+async function run(job: Job, input: AudioInput, done: Set<number>, controller: AbortController): Promise<void> {
     const { signal } = controller;
     const totalChapters = (input.chunks[input.chunks.length - 1]?.chapter ?? -1) + 1;
     let failure: unknown;
@@ -145,19 +220,28 @@ async function run(job: Job, input: StoredInput, done: Set<number>, controller: 
     try {
         fs.mkdirSync(path.join(jobDir(job.id), 'chunks'), { recursive: true });
         const instruct = styleInstruct(input.style ?? DEFAULT_STYLE);
-        const customUuid = customVoiceUuid(input.voice);
-        const spec = toVoiceSpec(input.voice, {
-            instruct,
-            refAudio: customUuid ? path.resolve(voiceCopyPath(job.id, customUuid)) : undefined,
-            refText: REFERENCE_TEXT,
-        });
+        const specs = new Map<string, VoiceSpec>();
+        const specFor = (voice: string) => {
+            let spec = specs.get(voice);
+            if (!spec) {
+                const customUuid = customVoiceUuid(voice);
+                spec = toVoiceSpec(voice, {
+                    instruct,
+                    refAudio: customUuid ? path.resolve(voiceCopyPath(job.id, customUuid)) : undefined,
+                    refText: REFERENCE_TEXT,
+                });
+                specs.set(voice, spec);
+            }
+            return spec;
+        };
+        specFor(input.voice);
         const limit = pLimit(CONCURRENCY);
 
         const tasks = input.chunks.map((chunk, index) =>
             limit(async () => {
                 if (signal.aborted || done.has(index)) return;
                 try {
-                    const audio = await synthesize(chunk.text, spec, signal);
+                    const audio = await synthesize(chunk.text, specFor(chunk.voice ?? input.voice), signal, input.fullCast ? { fullCast: true } : {});
                     if (signal.aborted) return;
                     await writeChunk(job.id, index, audio);
                     job.completedChunks++;
@@ -211,30 +295,27 @@ async function run(job: Job, input: StoredInput, done: Set<number>, controller: 
         fs.rmSync(path.join(jobDir(job.id), 'chunks'), { recursive: true, force: true });
         fs.rmSync(path.join(jobDir(job.id), 'input.json'), { force: true });
         fs.rmSync(path.join(jobDir(job.id), 'voices'), { recursive: true, force: true });
+        fs.rmSync(castPath(job.id), { force: true });
     } catch (error) {
         if (isCancelled(controller)) return;
-        console.error('Job failed:', error);
-        job.status = 'failed';
-        job.error = error instanceof Error ? error.message : String(error);
-        job.message = 'Generation failed.';
-        job.finishedAt = Date.now();
-        saveJob(job);
+        failJob(job, error);
     } finally {
         registry().delete(job.id);
     }
 }
 
-function launch(job: Job, input: StoredInput, done: Set<number>): JobView {
+function launch(job: Job, task: (controller: AbortController) => Promise<void>): JobView {
     const controller = new AbortController();
-    const finished = Promise.resolve().then(() => run(job, input, done, controller));
+    const finished = Promise.resolve().then(() => task(controller));
     registry().set(job.id, { job, controller, finished });
     return toView(job);
 }
 
 export function startJob(input: JobInput): JobView {
     if (registry().size > 0) throw new JobBusyError('A job is already running');
-    const chunks = buildChunks(input.chapters);
-    if (chunks.length === 0) throw new Error('No readable text found');
+    const chunks = input.fullCast ? [] : buildChunks(input.chapters);
+    const readable = input.chapters.filter(chapter => chapter.text.trim());
+    if (readable.length === 0) throw new Error('No readable text found');
 
     const customUuid = customVoiceUuid(input.voice);
     const reference = customUuid ? voiceReferencePath(input.voice) : null;
@@ -250,7 +331,7 @@ export function startJob(input: JobInput): JobView {
     const job: Job = {
         id,
         status: 'running',
-        message: 'Starting generation...',
+        message: input.fullCast ? 'Finding who is speaking...' : 'Starting generation...',
         filename: input.filename,
         totalChunks: chunks.length,
         completedChunks: 0,
@@ -263,7 +344,8 @@ export function startJob(input: JobInput): JobView {
     const coverFile = input.cover ? `cover.${input.cover.extension}` : undefined;
     const stored: StoredInput = {
         voice: input.voice, style: input.style, speed: input.speed, format: input.format,
-        filename: input.filename, title: input.title, author: input.author, coverFile, chunks,
+        filename: input.filename, title: input.title, author: input.author, coverFile,
+        ...(input.fullCast ? { fullCast: true, chapters: readable } : { chunks }),
     };
 
     fs.mkdirSync(path.join(jobDir(id), 'chunks'), { recursive: true });
@@ -274,7 +356,8 @@ export function startJob(input: JobInput): JobView {
     if (input.cover && coverFile) fs.writeFileSync(path.join(jobDir(id), coverFile), input.cover.data);
     writeJson(path.join(jobDir(id), 'input.json'), stored);
     saveJob(job);
-    return launch(job, stored, new Set());
+    if (input.fullCast) return launch(job, controller => detect(job, stored, controller));
+    return launch(job, controller => run(job, { ...stored, chunks }, new Set(), controller));
 }
 
 export function resumeJob(id: string): JobView | null {
@@ -288,9 +371,63 @@ export function resumeJob(id: string): JobView | null {
     const job: Job = { ...existing, status: 'running', message: 'Resuming...', startedAt: Date.now() };
     delete job.error;
     delete job.finishedAt;
-    const done = scanDone(job, stored.chunks);
+    const { chunks } = stored;
+    if (!chunks) {
+        if (fs.existsSync(castPath(id))) {
+            job.status = 'review';
+            job.message = 'Review the cast to continue.';
+            saveJob(job);
+            return toView(job);
+        }
+        job.message = 'Finding who is speaking...';
+        saveJob(job);
+        return launch(job, controller => detect(job, stored, controller));
+    }
+    const done = scanDone(job, chunks);
     saveJob(job);
-    return launch(job, stored, done);
+    return launch(job, controller => run(job, { ...stored, chunks }, done, controller));
+}
+
+export function approveCast(id: string, choices: Record<string, string>): JobView | null {
+    const existing = loadJob(id);
+    if (!existing) return null;
+    if (existing.status !== 'review') throw new JobStateError('The cast can only be approved while it is being reviewed');
+    if (registry().size > 0) throw new JobBusyError('A job is already running');
+    const stored = readJson<StoredInput>(path.join(jobDir(id), 'input.json'));
+    const found = readJson<CastFile>(castPath(id));
+    if (!stored?.chapters || !found) return null;
+
+    const suggestions = suggestCast(found.characters, stored.voice);
+    const chosen = new Map(suggestions.map(member => [member.name, member.voice]));
+    for (const [name, voice] of Object.entries(choices)) {
+        if (!chosen.has(name)) throw new CastInputError(`Unknown character: ${name}`);
+        if (typeof voice !== 'string' || !isKnownVoice(voice)) throw new CastInputError(`Unknown voice: ${String(voice)}`);
+        chosen.set(name, voice);
+    }
+    copyCustomVoices(id, [stored.voice, ...chosen.values()]);
+
+    const chunks = castChunks(found.segments, Object.fromEntries(chosen), stored.voice, stored.chapters.map(chapter => chapter.title));
+    if (chunks.length === 0) throw new Error('No readable text found');
+
+    const audioInput: AudioInput = { ...stored, chunks };
+    delete audioInput.chapters;
+    fs.rmSync(path.join(jobDir(id), 'chunks'), { recursive: true, force: true });
+    fs.mkdirSync(path.join(jobDir(id), 'chunks'), { recursive: true });
+    writeJson(path.join(jobDir(id), 'input.json'), audioInput);
+
+    const job: Job = {
+        ...existing,
+        status: 'running',
+        message: 'Starting generation...',
+        totalChunks: chunks.length,
+        completedChunks: 0,
+        totalCharacters: chunks.reduce((sum, chunk) => sum + chunk.text.length, 0),
+        processedCharacters: 0,
+        resumedCharacters: 0,
+        startedAt: Date.now(),
+    };
+    saveJob(job);
+    return launch(job, controller => run(job, audioInput, new Set(), controller));
 }
 
 export function getJob(id: string): JobView | null {

@@ -143,6 +143,33 @@ describe('POST /api/jobs engines', () => {
     });
 });
 
+describe('POST /api/jobs full cast', () => {
+    it('starts by finding who is speaking', async () => {
+        const res = await routes.list.POST(form({ text: 'He said, "Hello." She said, "Hi."', fullCast: 'true' }));
+        expect(res.status).toBe(201);
+        const job = await res.json();
+        expect(job.status).toBe('running');
+        expect(job.message).toBe('Finding who is speaking...');
+        expect(job.totalChunks).toBe(0);
+    });
+
+    it('stays a normal job when the switch is off', async () => {
+        for (const fullCast of [undefined, 'false', 'yes']) {
+            const res = await routes.list.POST(form({ text: 'Hello there.', ...(fullCast ? { fullCast } : {}) }));
+            expect(res.status).toBe(201);
+            const job = await res.json();
+            expect(job.message).toBe('Starting generation...');
+            expect(job.totalChunks).toBe(1);
+            await routes.one.DELETE(new Request('http://localhost'), ctx(job.id));
+        }
+    });
+
+    it('rejects a full cast job with no readable text', async () => {
+        const res = await routes.list.POST(form({ text: '   ', fullCast: 'true' }));
+        expect(res.status).toBe(400);
+    });
+});
+
 describe('POST /api/jobs chapter selection', () => {
     const epubForm = (chapters?: string) => {
         const filePath = makeEpub({
