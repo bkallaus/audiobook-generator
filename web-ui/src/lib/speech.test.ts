@@ -220,6 +220,22 @@ describe('synthesize quality check', () => {
 });
 
 describe('synthesizePhonon', () => {
+    it.each(['said Tobias.', 'laughed Mara.', 'began the old man.', 'says Pip.', 'shouted Rourke.', 'growled the dog.'])(
+        'adds a leading comma so Phonon pronounces "%s" clearly',
+        async text => {
+            await speech.synthesizePhonon(text, 'phonon:Freya');
+            expect(requests[0].body.input).toBe(`, ${text}`);
+        }
+    );
+
+    it.each(['asked Mara.', '“Yes.”', 'Said the tall man, turning.', 'saidiya smiled.', 'The storm said nothing.'])(
+        'leaves "%s" alone',
+        async text => {
+            await speech.synthesizePhonon(text, 'phonon:Freya');
+            expect(requests[0].body.input).toBe(text);
+        }
+    );
+
     it('retries a 500 then succeeds', async () => {
         statuses = [500, 200];
         await speech.synthesizePhonon('Hi.', 'phonon:Zoey', undefined, [1, 1]);

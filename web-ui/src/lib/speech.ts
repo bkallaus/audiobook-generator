@@ -8,6 +8,7 @@ export type VoiceSpec =
     | { engine: 'breeze'; refAudio: string; refText: string };
 
 const PHONON_PREFIX = 'phonon:';
+const UNCLEAR_OPENING = /^(said|says|laughed|began|shouted|growled)\b/;
 const ollamaBaseUrl = () => process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
 
 const describeOllamaFailure = (error: unknown, baseUrl: string) => {
@@ -65,7 +66,7 @@ export async function synthesizePhonon(
                 `${baseUrl}/v1/audio/speech`,
                 {
                     model: 'phonon',
-                    input: text,
+                    input: UNCLEAR_OPENING.test(text) ? `, ${text}` : text,
                     voice: voice.startsWith(PHONON_PREFIX) ? voice.slice(PHONON_PREFIX.length) : voice,
                     response_format: 'wav',
                 },
