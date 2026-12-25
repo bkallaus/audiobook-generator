@@ -18,7 +18,12 @@ command -v uv >/dev/null || { echo "Install uv first: brew install uv" >&2; exit
 if [[ ! -x .venv/bin/mlx_audio.server ]]; then
   echo "Creating Python 3.12 environment..."
   uv venv --python 3.12 .venv
+fi
+
+if ! cmp -s requirements.txt .venv/requirements.installed; then
+  echo "Installing requirements..."
   uv pip install --python .venv/bin/python -r requirements.txt
+  cp requirements.txt .venv/requirements.installed
 fi
 
 # Download the model ahead of time (~2.9 GB, cached in ~/.cache/huggingface).

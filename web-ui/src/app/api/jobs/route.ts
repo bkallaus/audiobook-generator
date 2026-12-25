@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { selectChapters } from '@/lib/chapterSelection';
+import { isKnownVoice } from '@/lib/customVoices';
 import { parseInput } from '@/lib/input';
 import { JobBusyError, latestJob, startJob } from '@/lib/jobs';
 import { DEFAULT_STYLE, isValidStyle } from '@/lib/styles';
-import { DEFAULT_VOICE, isValidVoice } from '@/lib/voices';
+import { styleAllowed } from '@/lib/voiceSpec';
+import { DEFAULT_VOICE } from '@/lib/voices';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,11 +20,14 @@ export async function POST(req: NextRequest) {
     const speed = Number((form.get('speed') as string | null) || '1.0');
     const format = (form.get('format') as string | null) || 'm4b';
 
-    if (!isValidVoice(voice)) {
+    if (!isKnownVoice(voice)) {
         return NextResponse.json({ error: `Unknown voice: ${voice}` }, { status: 400 });
     }
     if (!isValidStyle(style)) {
         return NextResponse.json({ error: `Unknown style: ${style}` }, { status: 400 });
+    }
+    if (!styleAllowed(voice, style)) {
+        return NextResponse.json({ error: 'Narration styles are only available for the built-in voices' }, { status: 400 });
     }
     if (!Number.isFinite(speed) || speed < 0.5 || speed > 2) {
         return NextResponse.json({ error: 'Speed must be between 0.5 and 2' }, { status: 400 });
@@ -56,7 +61,7 @@ export async function POST(req: NextRequest) {
         if (error instanceof JobBusyError) {
             return NextResponse.json({ error: 'A job is already running' }, { status: 409 });
         }
-        if (error instanceof Error && error.message === 'No readable text found') {
+        if (error instanceof Error && (error.message === 'No readable text found' || error.message === 'Unknown voice')) {
             return NextResponse.json({ error: error.message }, { status: 400 });
         }
         console.error('Could not start job:', error);

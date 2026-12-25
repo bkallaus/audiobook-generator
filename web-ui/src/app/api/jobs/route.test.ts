@@ -16,7 +16,7 @@ type Routes = {
 let routes: Routes;
 let server: http.Server;
 let root: string;
-const previous = { dataDir: process.env.DATA_DIR, ttsUrl: process.env.TTS_BASE_URL };
+const previous = { dataDir: process.env.DATA_DIR, ttsUrl: process.env.TTS_BASE_URL, ollamaUrl: process.env.OLLAMA_BASE_URL };
 
 const form = (fields: Record<string, string>) => {
     const data = new FormData();
@@ -32,6 +32,7 @@ beforeAll(async () => {
     server = http.createServer(() => {});
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     process.env.TTS_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+    process.env.OLLAMA_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     process.env.DATA_DIR = root;
     routes = {
         list: await import('./route'),
@@ -48,7 +49,7 @@ afterEach(async () => {
 afterAll(() => {
     server.closeAllConnections();
     server.close();
-    for (const [key, value] of [['DATA_DIR', previous.dataDir], ['TTS_BASE_URL', previous.ttsUrl]] as const) {
+    for (const [key, value] of [['DATA_DIR', previous.dataDir], ['TTS_BASE_URL', previous.ttsUrl], ['OLLAMA_BASE_URL', previous.ollamaUrl]] as const) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
     }
@@ -91,6 +92,54 @@ describe('POST /api/jobs validation', () => {
         data.append('file', new File(['not an epub'], 'broken.epub'));
         const res = await routes.list.POST(new NextRequest('http://localhost/api/jobs', { method: 'POST', body: data }));
         expect(res.status).toBe(400);
+    });
+});
+
+describe('POST /api/jobs engines', () => {
+    const customId = '11111111-1111-4111-8111-111111111111';
+    const saveVoice = () => {
+        const folder = path.join(root, 'voices', customId);
+        fs.mkdirSync(folder, { recursive: true });
+        fs.writeFileSync(path.join(folder, 'reference.mp3'), 'clip');
+        fs.writeFileSync(path.join(folder, 'voice.json'), JSON.stringify({ id: `custom:${customId}`, name: 'N', description: 'D', createdAt: 1 }));
+    };
+
+    it('accepts a Phonon voice with the neutral style', async () => {
+        const res = await routes.list.POST(form({ text: 'hello', voice: 'phonon:Freya' }));
+        expect(res.status).toBe(201);
+    });
+
+    it('accepts a saved custom voice', async () => {
+        saveVoice();
+        const res = await routes.list.POST(form({ text: 'hello', voice: `custom:${customId}`, style: 'neutral' }));
+        expect(res.status).toBe(201);
+    });
+
+    it('rejects a Phonon voice that does not exist', async () => {
+        const res = await routes.list.POST(form({ text: 'hello', voice: 'phonon:Nobody' }));
+        expect(res.status).toBe(400);
+    });
+
+    it('rejects a custom voice that was never saved', async () => {
+        const res = await routes.list.POST(form({ text: 'hello', voice: 'custom:33333333-3333-4333-8333-333333333333' }));
+        expect(res.status).toBe(400);
+    });
+
+    it('rejects a style other than neutral for a Phonon voice', async () => {
+        const res = await routes.list.POST(form({ text: 'hello', voice: 'phonon:Freya', style: 'dramatic' }));
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toContain('style');
+    });
+
+    it('rejects a style other than neutral for a custom voice', async () => {
+        saveVoice();
+        const res = await routes.list.POST(form({ text: 'hello', voice: `custom:${customId}`, style: 'calm' }));
+        expect(res.status).toBe(400);
+    });
+
+    it('still accepts a style for a built-in voice', async () => {
+        const res = await routes.list.POST(form({ text: 'hello', voice: 'aiden', style: 'calm' }));
+        expect(res.status).toBe(201);
     });
 });
 
