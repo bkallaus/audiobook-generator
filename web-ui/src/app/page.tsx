@@ -5,12 +5,20 @@ import { useDropzone } from 'react-dropzone';
 import { Upload, Play, Loader2, FileAudio, FileText, CheckCircle, Clock, Minus, Plus, RotateCw } from 'lucide-react';
 import { VoicePicker } from '@/components/VoicePicker';
 import { StylePicker } from '@/components/StylePicker';
+import { NarratorPicker } from '@/components/NarratorPicker';
+import { Toggle } from '@/components/Toggle';
 import { ChapterPicker } from '@/components/ChapterPicker';
 import type { ChapterSummary } from '@/lib/chapterSelection';
 import { DEFAULT_STYLE } from '@/lib/styles';
 import { DEFAULT_VOICE } from '@/lib/voices';
 import { estimateRemaining } from '@/lib/eta';
+import { loadSetting, saveSetting } from '@/lib/settings';
 import type { JobView } from '@/lib/jobs';
+
+const NARRATOR_ENABLED_KEY = 'narrator:enabled';
+const NARRATOR_VOICE_KEY = 'narrator:voice';
+const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
+const isNarrator = (value: unknown): value is string | null => value === null || typeof value === 'string';
 
 const notify = (title: string, body: string) => {
   if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
@@ -22,6 +30,9 @@ export default function Home() {
   const [file, setFile] = useState<File | null>(null);
   const [voice, setVoice] = useState(DEFAULT_VOICE);
   const [style, setStyle] = useState(DEFAULT_STYLE);
+  const [customNarrator, setCustomNarrator] = useState(false);
+  const [narratorOpened, setNarratorOpened] = useState(false);
+  const [narrator, setNarrator] = useState<string | null>(null);
   const [speed, setSpeed] = useState(1.0);
   const [job, setJob] = useState<JobView | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -36,6 +47,31 @@ export default function Home() {
   const [inputMode, setInputMode] = useState<'file' | 'text'>('file');
   const [textInput, setTextInput] = useState('');
   const [format, setFormat] = useState<'m4b' | 'mp3'>('m4b');
+
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const enabled = loadSetting(NARRATOR_ENABLED_KEY, false, isBoolean);
+      setCustomNarrator(enabled);
+      setNarratorOpened(enabled);
+      setNarrator(loadSetting(NARRATOR_VOICE_KEY, null, isNarrator));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleNarratorSwitch = (enabled: boolean) => {
+    setCustomNarrator(enabled);
+    if (enabled) setNarratorOpened(true);
+    saveSetting(NARRATOR_ENABLED_KEY, enabled);
+  };
+
+  const handleNarratorSelect = useCallback((id: string | null) => {
+    setNarrator(id);
+    saveSetting(NARRATOR_VOICE_KEY, id);
+  }, []);
 
   const loading = submitting || job?.status === 'running';
   const jobError = job?.status === 'failed'
@@ -156,9 +192,10 @@ export default function Home() {
   const startBlocked = inputMode === 'file'
     ? !file || readingChapters || chaptersError !== null || (chapters !== null && selectedCount === 0)
     : !textInput.trim();
+  const narratorBlocked = customNarrator && !narrator;
 
   const handleGenerate = async () => {
-    if (startBlocked) return;
+    if (startBlocked || narratorBlocked) return;
     if (inputMode === 'file' && !file) return;
     if (inputMode === 'text' && !textInput.trim()) return;
 
@@ -178,8 +215,8 @@ export default function Home() {
     } else {
       formData.append('text', textInput);
     }
-    formData.append('voice', voice);
-    formData.append('style', style);
+    formData.append('voice', customNarrator && narrator ? narrator : voice);
+    formData.append('style', customNarrator ? DEFAULT_STYLE : style);
     formData.append('speed', speed.toString());
     formData.append('format', format);
 
@@ -339,12 +376,28 @@ export default function Home() {
                 <ChapterPicker chapters={chapters} speed={speed} onChange={setChapters} />
               )}
 
+              <Toggle
+                label="Custom narrator"
+                description="Choose from more voices, or describe your own."
+                checked={customNarrator}
+                onChange={handleNarratorSwitch}
+              />
+
               {/* Options Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 xl:grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Voice Model</label>
+                <div className={customNarrator ? 'space-y-1 sm:col-span-2 md:col-span-1 xl:col-span-2' : 'space-y-1'}>
+                  <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                    {customNarrator ? 'Narrator' : 'Voice Model'}
+                  </label>
                   <div className="mt-2">
-                    <VoicePicker selectedVoice={voice} onVoiceSelect={setVoice} style={style} />
+                    {!customNarrator && (
+                      <VoicePicker selectedVoice={voice} onVoiceSelect={setVoice} style={style} />
+                    )}
+                    {narratorOpened && (
+                      <div hidden={!customNarrator}>
+                        <NarratorPicker selected={narrator} onSelect={handleNarratorSelect} active={customNarrator} />
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -376,10 +429,12 @@ export default function Home() {
                     onChange={(e) => setSpeed(parseFloat(e.target.value))}
                     className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600 mt-3"
                   />
-                  <div className="space-y-2 pt-4">
-                    <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Narration Style</label>
-                    <StylePicker selectedStyle={style} onStyleSelect={setStyle} />
-                  </div>
+                  {!customNarrator && (
+                    <div className="space-y-2 pt-4">
+                      <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Narration Style</label>
+                      <StylePicker selectedStyle={style} onStyleSelect={setStyle} />
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -425,9 +480,9 @@ export default function Home() {
                   )}
                   <button
                     onClick={handleGenerate}
-                    disabled={startBlocked}
+                    disabled={startBlocked || narratorBlocked}
                     className={`w-full py-4 rounded-xl font-bold text-white shadow-lg flex items-center justify-center gap-2 transition-all transform hover:-translate-y-0.5
-                      ${startBlocked
+                      ${startBlocked || narratorBlocked
                         ? 'bg-gray-300 cursor-not-allowed shadow-none'
                         : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 hover:shadow-blue-200'}
                     `}

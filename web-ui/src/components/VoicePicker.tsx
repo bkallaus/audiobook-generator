@@ -1,7 +1,8 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Play, Square, Loader2, Check } from 'lucide-react';
 import { VOICES } from '@/lib/voices';
 import { DEFAULT_STYLE } from '@/lib/styles';
+import { sampleUrl, usePreview } from '@/lib/usePreview';
 
 interface VoicePickerProps {
   selectedVoice: string;
@@ -10,83 +11,12 @@ interface VoicePickerProps {
 }
 
 export function VoicePicker({ selectedVoice, onVoiceSelect, style = DEFAULT_STYLE }: VoicePickerProps) {
-  const [playingVoice, setPlayingVoice] = useState<string | null>(null);
-  const [loadingVoice, setLoadingVoice] = useState<string | null>(null);
   const [genderFilter, setGenderFilter] = useState<'All' | 'Male' | 'Female'>('All');
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const { playingId: playingVoice, loadingId: loadingVoice, toggle } = usePreview();
 
-  useEffect(() => {
-    // Cleanup audio when component unmounts
-    return () => {
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current = null;
-      }
-    };
-  }, []);
-
-  const handlePlay = async (e: React.MouseEvent, voiceId: string) => {
-    e.stopPropagation(); // Prevent selecting the voice when clicking play
-
-    if (playingVoice === voiceId) {
-      // Stop playing
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current = null;
-      }
-      setPlayingVoice(null);
-      return;
-    }
-
-    // Stop current if any
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
-    }
-
-    setPlayingVoice(null);
-    setLoadingVoice(voiceId);
-
-    try {
-      const audio = new Audio(`/api/sample?voice=${voiceId}&style=${encodeURIComponent(style)}`);
-      audioRef.current = audio;
-
-      audio.onended = () => {
-        if (audioRef.current === audio) {
-          setPlayingVoice(null);
-          setLoadingVoice(null);
-        }
-      };
-
-      // In case it loads very fast or from cache
-      audio.oncanplaythrough = () => {
-        if (audioRef.current === audio) {
-          setLoadingVoice(null);
-          setPlayingVoice(voiceId);
-          audio.play().catch(err => {
-            console.error("Playback failed", err);
-            if (audioRef.current === audio) {
-              setPlayingVoice(null);
-            }
-          });
-        }
-      };
-
-      audio.onerror = (e) => {
-        console.error("Audio error", e);
-        if (audioRef.current === audio) {
-          setLoadingVoice(null);
-          setPlayingVoice(null);
-        }
-      };
-
-      // Trigger load explicitly (though new Audio() usually does it)
-      // audio.load();
-
-    } catch (err) {
-      console.error(err);
-      setLoadingVoice(null);
-    }
+  const handlePlay = (e: React.MouseEvent, voiceId: string) => {
+    e.stopPropagation();
+    toggle(voiceId, sampleUrl(voiceId, style));
   };
 
   const filteredVoices = VOICES.filter(voice =>
