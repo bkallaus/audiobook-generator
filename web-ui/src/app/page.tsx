@@ -228,7 +228,7 @@ export default function Home() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900 font-sans p-8">
+    <div className="min-h-screen bg-gray-50 text-gray-900 font-sans p-4 sm:p-8">
       <div className="max-w-5xl mx-auto">
         <header className="mb-10 text-center">
           <h1 className="text-4xl font-extrabold text-gray-900 tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-indigo-600">
@@ -248,7 +248,7 @@ export default function Home() {
               </h2>
             </div>
 
-            <div className="p-8 space-y-6">
+            <div className="p-4 sm:p-8 space-y-6">
               {/* Input Mode Switch */}
               <div className="flex p-1 bg-gray-100 rounded-lg mb-6">
                 <button
@@ -340,7 +340,7 @@ export default function Home() {
               )}
 
               {/* Options Grid */}
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 xl:grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Voice Model</label>
                   <div className="mt-2">
@@ -455,7 +455,7 @@ export default function Home() {
               </h2>
             </div>
 
-            <div className="p-8 flex-1 flex flex-col">
+            <div className="p-4 sm:p-8 flex-1 flex flex-col">
               {/* Progress Card */}
               <div className="bg-gray-900 rounded-xl p-6 mb-6 shadow-inner flex-1 flex flex-col justify-between min-h-[300px]">
                 <div className="space-y-4">
